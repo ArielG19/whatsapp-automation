@@ -795,6 +795,7 @@ const setDailyDigest = document.getElementById('set-daily-digest');
 const setDigestTime = document.getElementById('set-digest-time');
 const setDeadlineReminders = document.getElementById('set-deadline-reminders');
 const setSendManual = document.getElementById('set-send-manual');
+const setTranscribe = document.getElementById('set-transcribe');
 const settingsStatus = document.getElementById('settings-status');
 const btnDigestNow = document.getElementById('btn-digest-now');
 
@@ -803,6 +804,7 @@ function applySettings(s) {
     setDigestTime.value = s.dailyDigestTime || '09:00';
     setDeadlineReminders.checked = !!s.deadlineReminders;
     setSendManual.checked = !!s.sendManualSummary;
+    setTranscribe.checked = s.transcribeAudios !== false;
 }
 
 let statusTimer = null;
@@ -831,6 +833,7 @@ async function saveSettings() {
             dailyDigestTime: setDigestTime.value,
             deadlineReminders: setDeadlineReminders.checked,
             sendManualSummary: setSendManual.checked,
+            transcribeAudios: setTranscribe.checked,
         }).then(r => r.json());
         if (data.success) {
             applySettings(data.settings);
@@ -845,7 +848,7 @@ async function saveSettings() {
     }
 }
 
-[setDailyDigest, setDeadlineReminders, setSendManual, setDigestTime].forEach(el => el.addEventListener('change', saveSettings));
+[setDailyDigest, setDeadlineReminders, setSendManual, setTranscribe, setDigestTime].forEach(el => el.addEventListener('change', saveSettings));
 
 btnDigestNow.addEventListener('click', async () => {
     btnDigestNow.disabled = true;

@@ -11,10 +11,10 @@
     <link rel="canonical" href="https://whatsapp.ia-automator.com/">
 
     <!-- Iconos -->
-    <link rel="icon" href="/favicon.ico" sizes="48x48">
-    <link rel="icon" href="/brand/icon.svg" type="image/svg+xml">
-    <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
-    <link rel="manifest" href="/site.webmanifest">
+    <link rel="icon" href="/favicon.ico?v=2" sizes="48x48">
+    <link rel="icon" href="/brand/icon.svg?v=2" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png?v=2">
+    <link rel="manifest" href="/site.webmanifest?v=2">
 
     <!-- Vista previa al compartir el enlace (WhatsApp, Telegram, Facebook, LinkedIn...) -->
     <meta property="og:type" content="website">
@@ -23,7 +23,7 @@
     <meta property="og:url" content="https://whatsapp.ia-automator.com/">
     <meta property="og:title" content="WA Automator · Tu WhatsApp, más inteligente">
     <meta property="og:description" content="Resúmenes de tus chats, tareas con fecha y recordatorios automáticos con inteligencia artificial.">
-    <meta property="og:image" content="https://whatsapp.ia-automator.com/brand/og-image.png">
+    <meta property="og:image" content="https://whatsapp.ia-automator.com/brand/og-image.png?v=2">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
@@ -33,7 +33,7 @@
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="WA Automator · Tu WhatsApp, más inteligente">
     <meta name="twitter:description" content="Resúmenes de tus chats, tareas con fecha y recordatorios automáticos con inteligencia artificial.">
-    <meta name="twitter:image" content="https://whatsapp.ia-automator.com/brand/og-image.png">
+    <meta name="twitter:image" content="https://whatsapp.ia-automator.com/brand/og-image.png?v=2">
     <meta name="twitter:image:alt" content="WA Automator: Tu WhatsApp, más inteligente.">
 
     <!-- Datos estructurados para buscadores -->
@@ -48,7 +48,7 @@
         "description": "Resúmenes de chats, tareas con fecha y recordatorios automáticos con inteligencia artificial.",
         "inLanguage": "es",
         "email": "info@ia-automator.com",
-        "image": "https://whatsapp.ia-automator.com/brand/og-image.png"
+        "image": "https://whatsapp.ia-automator.com/brand/og-image.png?v=2"
     }
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -157,12 +157,12 @@
         /* Cabecera */
         header { position: relative; z-index: 1; }
         .topbar { display: flex; align-items: center; gap: 12px; padding: 22px 0; }
-        .logo {
-            width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
-            background: var(--primary); color: #fff;
-        }
-        .logo .ico { width: 22px; height: 22px; }
-        .brand { font-weight: 700; font-size: 1.15rem; letter-spacing: -.01em; }
+        .logo { width: 42px; height: 42px; display: block; flex-shrink: 0; }
+        .brand { display: flex; flex-direction: column; line-height: 1.1; }
+        .brand-name { font-size: 1.2rem; letter-spacing: -.02em; }
+        .brand-name b { font-weight: 700; }
+        .brand-name span { font-weight: 400; }
+        .brand-by { font-size: .72rem; font-weight: 500; color: var(--text-3); margin-top: 2px; }
         .pill {
             display: inline-flex; align-items: center; gap: 6px;
             font-size: .72rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
@@ -336,10 +336,8 @@
 
     <header>
         <div class="wrap topbar">
-            <div class="logo" aria-hidden="true">
-                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 0 0-2.456 2.456Z" /></svg>
-            </div>
-            <span class="brand">WA Automator</span>
+            <img class="logo" src="/brand/icon.svg?v=2" alt="" width="42" height="42">
+            <span class="brand"><span class="brand-name"><b>WA</b> <span>Automator</span></span><span class="brand-by">by IA Automator</span></span>
             <span class="pill">Proyecto personal</span>
         </div>
     </header>
@@ -363,9 +361,7 @@
                 <div class="app-card">
                     <div class="app-head">
                         <div class="app-id">
-                            <div class="logo" aria-hidden="true">
-                                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z" /></svg>
-                            </div>
+                            <img class="logo" src="/brand/icon.svg?v=2" alt="" width="44" height="44">
                             <div>
                                 <div class="app-title">Panel de WA Automator <span class="tag">Gemini</span></div>
                                 <div class="app-status"><span class="dot" aria-hidden="true"></span>WhatsApp conectado · actualizado hace 2 min</div>

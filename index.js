@@ -186,6 +186,177 @@ if (!ai) {
     console.warn('AVISO: falta GEMINI_API_KEY en el archivo .env. El resumen y las tareas no funcionarán.');
 }
 
+// ---------- Transcripción de notas de voz ----------
+// Gemini entiende audio: cada nota de voz se transcribe una sola vez y se guarda en una caché en disco.
+// Así el resumen, las tareas y el modo ocupado ven lo que se dijo, no solo "[nota de voz]".
+const AUDIO_TYPES = new Set(['ptt', 'audio']);
+const MAX_AUDIO_SECONDS = 2 * 60;             // las más largas (más de 2 minutos) no se transcriben
+const MAX_AUDIO_BYTES = 4 * 1024 * 1024;      // por si WhatsApp no indica la duración: 2 min de audio caben de sobra
+const MAX_TRANSCRIPT_CHARS = 3000;
+const MAX_TRANSCRIPTS = 1000;                 // entradas en la caché
+const TRANSCRIBE_CONCURRENCY = 3;             // transcripciones a la vez
+const TRANSCRIPT_WAIT_MS = 25000;             // lo que espera un análisis por cada audio aún sin transcribir
+const TRANSCRIPT_RETRY_MS = 6 * 60 * 60 * 1000; // tras un fallo, no reintentar antes de esto
+const TRANSCRIPTS_FILE = path.join(config.STORE_DIR, 'transcripciones.json');
+const NO_SPEECH = '[sin voz]';
+
+let transcriptCache = null;           // id del mensaje -> { text, at } | { failedAt }
+let transcriptSaveTimer = null;
+const transcriptInFlight = new Map(); // id -> promesa
+let transcribeActive = 0;
+const transcribeWaiting = [];
+
+function transcripts() {
+    if (transcriptCache) return transcriptCache;
+    try {
+        transcriptCache = JSON.parse(fs.readFileSync(TRANSCRIPTS_FILE, 'utf8')) || {};
+    } catch (e) {
+        transcriptCache = {};
+    }
+    return transcriptCache;
+}
+
+function saveTranscriptsSoon() {
+    clearTimeout(transcriptSaveTimer);
+    transcriptSaveTimer = setTimeout(() => {
+        const cache = transcripts();
+        const ids = Object.keys(cache);
+        // Se quedan las más recientes
+        if (ids.length > MAX_TRANSCRIPTS) {
+            ids.sort((a, b) => (cache[a].at || cache[a].failedAt || 0) - (cache[b].at || cache[b].failedAt || 0));
+            for (const id of ids.slice(0, ids.length - MAX_TRANSCRIPTS)) delete cache[id];
+        }
+        try {
+            fs.mkdirSync(path.dirname(TRANSCRIPTS_FILE), { recursive: true });
+            fs.writeFileSync(TRANSCRIPTS_FILE, JSON.stringify(cache));
+        } catch (e) {
+            console.error('No se pudo guardar la caché de transcripciones:', e.message);
+        }
+    }, 2000);
+}
+
+function transcriptionEnabled() {
+    return !!ai && store.data.settings.transcribeAudios !== false;
+}
+
+function isAudioMessage(m) {
+    return !!m && AUDIO_TYPES.has(m.type) && m.hasMedia;
+}
+
+// Transcripción ya hecha (o null), sin esperar
+function cachedTranscript(m) {
+    const entry = m && m.id && transcripts()[m.id._serialized];
+    return entry && entry.text ? entry.text : null;
+}
+
+async function withTranscribeSlot(fn) {
+    if (transcribeActive >= TRANSCRIBE_CONCURRENCY) await new Promise(r => transcribeWaiting.push(r));
+    transcribeActive++;
+    try {
+        return await fn();
+    } finally {
+        transcribeActive--;
+        const next = transcribeWaiting.shift();
+        if (next) next();
+    }
+}
+
+function timeout(ms, what) {
+    return new Promise((_, reject) => setTimeout(() => reject(new Error(`${what}: tiempo agotado`)), ms));
+}
+
+async function transcribeAudioData(base64, mimeType) {
+    const prompt = 'Transcribe literalmente esta nota de voz de WhatsApp, en el idioma en que se habla. '
+        + 'Devuelve solo el texto transcrito, sin comillas, sin títulos y sin comentarios. '
+        + `Si no hay voz que se entienda, responde exactamente: ${NO_SPEECH}`;
+    const contents = [{ role: 'user', parts: [{ inlineData: { mimeType, data: base64 } }, { text: prompt }] }];
+    let lastError;
+    for (const model of [GEMINI_MODEL, GEMINI_FALLBACK_MODEL]) {
+        try {
+            const response = await Promise.race([
+                ai.models.generateContent({
+                    model,
+                    contents,
+                    config: {
+                        temperature: 0,
+                        ...(model === GEMINI_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+                    },
+                }),
+                timeout(90000, 'Gemini'),
+            ]);
+            return String(response.text || '').trim();
+        } catch (e) {
+            lastError = e;
+            const status = e && e.status;
+            // Solo se prueba el modelo de respaldo si el principal no está disponible
+            if (!(status === 404 || status === 429 || status === 500 || status === 503)) break;
+        }
+    }
+    throw lastError;
+}
+
+// Transcribe una nota de voz (una sola vez; las llamadas repetidas comparten el resultado)
+function transcribeMessage(m) {
+    if (!transcriptionEnabled() || !isAudioMessage(m) || !m.id) return Promise.resolve(null);
+    const id = m.id._serialized;
+    const cache = transcripts();
+    const entry = cache[id];
+    if (entry && entry.text) return Promise.resolve(entry.text);
+    if (entry && entry.failedAt && Date.now() - entry.failedAt < TRANSCRIPT_RETRY_MS) return Promise.resolve(null);
+    if (Number(m.duration) > MAX_AUDIO_SECONDS) return Promise.resolve(null);
+    if (transcriptInFlight.has(id)) return transcriptInFlight.get(id);
+
+    const job = withTranscribeSlot(async () => {
+        const startedAt = Date.now();
+        try {
+            const media = await Promise.race([m.downloadMedia(), timeout(45000, 'Descarga del audio')]);
+            if (!media || !media.data) throw new Error('el audio ya no está disponible en WhatsApp');
+            if (media.data.length * 0.75 > MAX_AUDIO_BYTES) throw new Error('audio demasiado grande');
+            const mimeType = String(media.mimetype || 'audio/ogg').split(';')[0].trim() || 'audio/ogg';
+            let text = await transcribeAudioData(media.data, mimeType);
+            text = text.replace(/^["“]|["”]$/g, '').trim();
+            if (!text) throw new Error('respuesta vacía');
+            text = text.length > MAX_TRANSCRIPT_CHARS ? text.slice(0, MAX_TRANSCRIPT_CHARS) + '…' : text;
+            cache[id] = { text, at: Date.now() };
+            saveTranscriptsSoon();
+            console.log(`Nota de voz transcrita (${Number(m.duration) || '?'} s) en ${((Date.now() - startedAt) / 1000).toFixed(1)} s.`);
+            return text;
+        } catch (e) {
+            cache[id] = { failedAt: Date.now() };
+            saveTranscriptsSoon();
+            console.warn(`No se pudo transcribir una nota de voz: ${describeAiError(e)}`);
+            return null;
+        } finally {
+            transcriptInFlight.delete(id);
+        }
+    });
+    transcriptInFlight.set(id, job);
+    return job;
+}
+
+// Para los análisis: espera un tiempo razonable; si no llega, sigue (la transcripción termina en segundo plano)
+async function transcriptForAnalysis(m) {
+    const cached = cachedTranscript(m);
+    if (cached) return cached;
+    return Promise.race([transcribeMessage(m), sleep(TRANSCRIPT_WAIT_MS).then(() => null)]);
+}
+
+// Lanza a la vez las transcripciones de un grupo de mensajes (luego cada uno espera la suya)
+function prefetchTranscripts(messages) {
+    if (!transcriptionEnabled()) return;
+    for (const m of messages) {
+        if (isAudioMessage(m) && !cachedTranscript(m)) transcribeMessage(m).catch(() => {});
+    }
+}
+
+function formatAudioBody(m, text, label) {
+    const secs = Number(m.duration);
+    const dur = secs > 0 ? ` ${Math.floor(secs / 60)}:${String(Math.round(secs % 60)).padStart(2, '0')}` : '';
+    if (!text) return `[${label}${dur}]`;
+    if (text === NO_SPEECH) return `[${label}${dur}, sin voz]`;
+    return `[${label}${dur}, transcrita] ${text}`;
+}
+
 // Marca de los mensajes que envía esta app, para no analizarlos después (texto, sin emojis)
 const BOT_MARKER = '*[WA Automator]*';
 // Marcas usadas en versiones anteriores, para seguir ignorando esos mensajes
@@ -737,6 +908,11 @@ async function messageToLine(m, chat) {
         if (mediaLabel && m.hasMedia) body = `[${mediaLabel}] ${body}`;
     }
 
+    // Notas de voz: lo que se dijo, transcrito con Gemini
+    if (isAudioMessage(m) && transcriptionEnabled()) {
+        body = formatAudioBody(m, await transcriptForAnalysis(m), mediaLabel || 'nota de voz');
+    }
+
     // Encuestas y eventos de WhatsApp: el texto solo trae el título; añadir opciones, fecha y descripción
     if (m.type === 'poll_creation' && Array.isArray(m.pollOptions) && m.pollOptions.length) {
         const options = m.pollOptions.map(o => o && o.name).filter(Boolean).slice(0, 12);
@@ -817,6 +993,7 @@ async function readChatSince(chat, since) {
     }
     const newLines = [];
     const sourceMessages = []; // para saber de qué mensaje (y cuándo) sale cada tarea
+    prefetchTranscripts(fresh.slice(-MAX_NEW_MESSAGES_PER_CHAT));
     for (const m of fresh.slice(-MAX_NEW_MESSAGES_PER_CHAT)) {
         const line = await messageToLine(m, chat);
         if (!line) continue;
@@ -1141,6 +1318,7 @@ async function readRecentChat(chat) {
     const picked = recent.length >= PANEL_MIN_MESSAGES ? recent : inWindow.slice(-PANEL_MIN_MESSAGES);
 
     const lines = [];
+    prefetchTranscripts(picked);
     for (const m of picked) {
         const line = await messageToLine(m, chat);
         if (line) lines.push(line);
@@ -2001,6 +2179,7 @@ async function busyChatContext(chatId) {
     const chat = await client.getChatById(chatId);
     const messages = await chat.fetchMessages({ limit: 10 });
     const lines = [];
+    prefetchTranscripts(messages);
     for (const m of messages) {
         const line = await messageToLine(m, chat);
         if (line) lines.push(line);
@@ -2429,6 +2608,38 @@ client.on('message_create', (msg) => {
     handleCommandMessage(msg).catch(e => console.error('Comandos:', e.message || e));
 });
 
+// ---------- Notas de voz: se transcriben al llegar; en tu propio chat, la app responde con el texto ----------
+const handledAudioIds = new Set();
+const MAX_AUDIO_AGE_S = 10 * 60; // solo audios recientes (no los del historial que WhatsApp sincroniza al conectar)
+
+async function handleAudioMessage(msg) {
+    if (!isAudioMessage(msg) || !transcriptionEnabled() || !isClientReady()) return;
+    const chatId = msg.fromMe ? (msg.to || (msg.id && msg.id.remote)) : msg.from;
+    if (!chatId || chatId === 'status@broadcast') return;
+    const id = msg.id && msg.id._serialized;
+    if (!id || handledAudioIds.has(id)) return;
+    handledAudioIds.add(id);
+    if (handledAudioIds.size > 300) handledAudioIds.delete(handledAudioIds.values().next().value);
+    if (msg.timestamp && Date.now() / 1000 - msg.timestamp > MAX_AUDIO_AGE_S) return;
+
+    const text = await transcribeMessage(msg);
+    // Un audio que te reenvías (o grabas) en tu propio chat: se responde con la transcripción
+    if (msg.fromMe && isOwnChat(chatId)) {
+        const secs = Number(msg.duration);
+        const dur = secs > 0 ? ` (${Math.floor(secs / 60)}:${String(Math.round(secs % 60)).padStart(2, '0')})` : '';
+        let reply;
+        if (secs > MAX_AUDIO_SECONDS) reply = `Esta nota de voz dura${dur.replace(/[()]/g, '')} y solo se transcriben las de 2 minutos como máximo.`;
+        else if (!text) reply = 'No se pudo transcribir esta nota de voz. Si dura más de 2 minutos o ya no está disponible en WhatsApp, no se puede transcribir.';
+        else if (text === NO_SPEECH) reply = 'En esta nota de voz no se entiende ninguna voz.';
+        else reply = `*Transcripción${dur}*\n\n${text}`;
+        await sendToSelf(`${BOT_MARKER} ${reply}`);
+    }
+}
+
+client.on('message_create', (msg) => {
+    handleAudioMessage(msg).catch(e => console.error('Notas de voz:', e.message || e));
+});
+
 // ---------- Endpoints ----------
 
 function requireWhatsApp(req, res, next) {
@@ -2550,7 +2761,7 @@ app.get('/api/settings', (req, res) => {
 app.post('/api/settings', (req, res) => {
     const body = req.body || {};
     const settings = store.data.settings;
-    for (const key of ['dailyDigest', 'deadlineReminders', 'sendManualSummary']) {
+    for (const key of ['dailyDigest', 'deadlineReminders', 'sendManualSummary', 'transcribeAudios']) {
         if (typeof body[key] === 'boolean') settings[key] = body[key];
     }
     if (body.dailyDigestTime !== undefined) {
