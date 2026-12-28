@@ -47,9 +47,21 @@ Con la app en un servidor con HTTPS, Claude puede consultar tus chats y gestiona
 1. En Claude, añade un conector personalizado con la dirección `https://tu-dominio/mcp`.
 2. Pulsa Conectar, entra con tu usuario del panel y elige Permitir.
 
-Puede ver y leer chats (sin los archivados), pedir el resumen, ver, completar y posponer tareas, y manejar el modo ocupado. No tiene herramientas para enviar mensajes, aunque con el modo ocupado activo la app contesta por ti.
+Puede ver y leer chats (sin los archivados), pedir el resumen, ver, completar y posponer tareas, y manejar el modo ocupado. También puede preparar mensajes, pero no enviarlos: la app te muestra el destinatario y el texto en tu propio chat de WhatsApp y solo lo envía si respondes "sí". Con el modo ocupado activo, la app contesta por ti.
 
 El acceso usa OAuth 2.1 con PKCE y solo se entrega a Claude o a Claude Code en un ordenador. Las claves de acceso se guardan solo como hash, y cada acceso se puede retirar desde el panel (Recordatorios). Lo que Claude lee de tus chats se envía a Anthropic.
+
+## Aviso si WhatsApp se desconecta
+
+En Hostinger, la app deja `vigilar.php` en su carpeta de datos. Crea una tarea programada que lo ejecute cada 2 o 3 minutos (`1-59/5,3-59/5 * * * *`):
+
+```
+/usr/bin/php ~/domains/<tu-web>/wa-automator-data/data/vigilar.php
+```
+
+Esta tarea es necesaria aunque no quieras el correo: Hostinger apaga la app tras 5 minutos sin visitas, y con ella los recordatorios y el modo ocupado. Las comprobaciones la mantienen encendida.
+
+Si pasan 10 minutos sin conexión, o la app no responde, envía un correo. La dirección se cambia en el panel (Recordatorios); el remitente, con la variable `CONTACT_EMAIL`.
 
 ## Desplegar en un servidor
 

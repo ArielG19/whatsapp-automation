@@ -772,6 +772,7 @@ btnTasks.addEventListener('click', async () => {
             if (data.chatsAnalyzed === 0) text = 'No hay mensajes nuevos desde la última búsqueda.';
             else if (data.added === 0) text = `Revisados ${data.chatsAnalyzed} chats con mensajes nuevos: no hay tareas nuevas.`;
             else text = `${data.added === 1 ? 'Se ha añadido 1 tarea nueva' : `Se han añadido ${data.added} tareas nuevas`} (revisados ${data.chatsAnalyzed} chats con mensajes nuevos).`;
+            if (data.updated > 0) text += data.updated === 1 ? ' Se ha cambiado la fecha de 1 tarea.' : ` Se ha cambiado la fecha de ${data.updated} tareas.`;
             const d = data.discarded || {};
             const ignored = (d.noEsTarea || 0) + (d.deOtros || 0) + (d.dudosa || 0);
             if (ignored > 0) text += ` Se ignoraron ${ignored} mensajes que no eran tareas tuyas.`;
@@ -798,6 +799,9 @@ const setSendManual = document.getElementById('set-send-manual');
 const setTranscribe = document.getElementById('set-transcribe');
 const settingsStatus = document.getElementById('settings-status');
 const btnDigestNow = document.getElementById('btn-digest-now');
+const setDisconnectAlert = document.getElementById('set-disconnect-alert');
+const setAlertEmail = document.getElementById('set-alert-email');
+const setClaudeSend = document.getElementById('set-claude-send');
 
 function applySettings(s) {
     setDailyDigest.checked = !!s.dailyDigest;
@@ -805,6 +809,9 @@ function applySettings(s) {
     setDeadlineReminders.checked = !!s.deadlineReminders;
     setSendManual.checked = !!s.sendManualSummary;
     setTranscribe.checked = s.transcribeAudios !== false;
+    setDisconnectAlert.checked = s.disconnectAlert !== false;
+    setAlertEmail.value = s.alertEmail || '';
+    setClaudeSend.checked = s.claudeSend !== false;
 }
 
 let statusTimer = null;
@@ -818,7 +825,12 @@ function flashStatus(text, isError = false) {
 async function loadSettings() {
     try {
         const data = await fetch('/api/settings').then(r => r.json());
-        if (data.success) applySettings(data.settings);
+        if (data.success) {
+            applySettings(data.settings);
+            // El aviso por correo solo existe en el servidor
+            document.getElementById('row-disconnect-alert').classList.toggle('hidden', !data.alerts.available);
+            setAlertEmail.placeholder = data.alerts.defaultEmail;
+        }
         // Mostrar con qué cuenta está vinculada la app
         if (data.userName && waConnected) statusText.textContent = `Conectado como ${data.userName}`;
     } catch (e) {
@@ -834,6 +846,9 @@ async function saveSettings() {
             deadlineReminders: setDeadlineReminders.checked,
             sendManualSummary: setSendManual.checked,
             transcribeAudios: setTranscribe.checked,
+            disconnectAlert: setDisconnectAlert.checked,
+            alertEmail: setAlertEmail.value,
+            claudeSend: setClaudeSend.checked,
         }).then(r => r.json());
         if (data.success) {
             applySettings(data.settings);
@@ -848,7 +863,7 @@ async function saveSettings() {
     }
 }
 
-[setDailyDigest, setDeadlineReminders, setSendManual, setTranscribe, setDigestTime].forEach(el => el.addEventListener('change', saveSettings));
+[setDailyDigest, setDeadlineReminders, setSendManual, setTranscribe, setDigestTime, setDisconnectAlert, setAlertEmail, setClaudeSend].forEach(el => el.addEventListener('change', saveSettings));
 
 btnDigestNow.addEventListener('click', async () => {
     btnDigestNow.disabled = true;

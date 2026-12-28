@@ -18,6 +18,7 @@ const store = require('./lib/store');
 const createAuth = require('./lib/auth');
 const createMcpAuth = require('./lib/mcp-auth');
 const { handleMcpRequest } = require('./lib/mcp');
+const createOutbox = require('./lib/outbox');
 const { findDuplicate, mergeInto, mergeDuplicates } = require('./lib/dedupe');
 const { parseCommand, isCommandText, parseBusyArgs, HELP_TEXT } = require('./lib/commands');
 
@@ -129,6 +130,12 @@ if (mcpAuth) {
         });
     });
 }
+
+// Estado para el vigilante (lib/vigilar.php). Público, pero solo dice si WhatsApp está conectado.
+app.get('/salud', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    healthStatus().then(estado => res.json({ ok: estado === 'connected', estado }));
+});
 
 // Las acciones (POST) exigen una cabecera propia que otras webs no pueden enviar
 app.use('/api', (req, res, next) => {
@@ -435,7 +442,12 @@ let isLoggingOut = false;
 
 const isClientReady = () => waState === 'connected';
 
+let stateSince = Date.now();    // desde cuándo está en este estado (o desde el último avance de la carga)
+let lastProgress = null;
+
 function setState(state, extra = {}) {
+    if (state !== waState || extra.percent !== lastProgress) stateSince = Date.now();
+    lastProgress = extra.percent;
     waState = state;
     io.emit('status', { state, ...extra });
 }
@@ -718,6 +730,7 @@ client.on('ready', () => {
     lastQr = null;
     if (store.setAccount(client.info && client.info.wid && client.info.wid._serialized)) {
         console.log('Cuenta de WhatsApp distinta a la anterior: se reinicia lo analizado.');
+        outbox.discardAll();
     }
     setState('connected');
     refreshSelfChatIds().catch(() => {});
@@ -796,6 +809,61 @@ function scheduleReconnect() {
         if (disconnectedWhileReconnecting) scheduleReconnect();
     }, delay);
 }
+
+// ---------- Recuperación automática ----------
+// WhatsApp Web puede quedarse bloqueado sin que nadie avise: cargando sin terminar, o "conectado" pero sin contestar.
+// Aquí se detecta y se cierra Chromium a la fuerza; al cerrarse, la reconexión de siempre lo vuelve a abrir.
+const STUCK_LIMIT_MS = {
+    starting: 6 * 60 * 1000,
+    authenticated: 8 * 60 * 1000,   // la primera carga de una cuenta con muchos chats es lenta
+    disconnected: 6 * 60 * 1000,
+    logging_out: 6 * 60 * 1000,
+};
+const HUNG_CHECKS = 3;              // comprobaciones seguidas sin respuesta (una por minuto)
+const OFFLINE_CHECKS = 10;          // WhatsApp Web contesta, pero lleva rato sin conexión con WhatsApp
+const GIVE_UP_MS = 25 * 60 * 1000;  // en el servidor, si nada funciona: cerrar la app para que el alojamiento la arranque limpia
+let badChecks = { bloqueado: 0, desconectado: 0 };
+let lastHealthyAt = Date.now();
+let recovering = false;
+
+async function recoveryTick() {
+    if (recovering || shuttingDown || SETUP_REQUIRED) return;
+    recovering = true;
+    try {
+        const status = await healthStatus();
+        badChecks.bloqueado = status === 'bloqueado' ? badChecks.bloqueado + 1 : 0;
+        badChecks.desconectado = status === 'desconectado' ? badChecks.desconectado + 1 : 0;
+        // Esperando el QR no hay nada que arreglar: falta que lo escanees
+        if (status === 'connected' || status === 'waiting' || chromiumDownload) {
+            lastHealthyAt = Date.now();
+            return;
+        }
+        const stuck = STUCK_LIMIT_MS[status] && Date.now() - stateSince > STUCK_LIMIT_MS[status];
+        if (!stuck && badChecks.bloqueado < HUNG_CHECKS && badChecks.desconectado < OFFLINE_CHECKS) return;
+
+        if (config.HOSTED && Date.now() - lastHealthyAt > GIVE_UP_MS) {
+            console.error('Recuperación: WhatsApp sigue sin funcionar tras varios intentos. Se cierra la app para arrancar de cero.');
+            shutdown('recuperación');
+            return;
+        }
+        console.warn(`Recuperación: WhatsApp está atascado (${status}). Se reinicia el navegador.`);
+        badChecks = { bloqueado: 0, desconectado: 0 };
+        stateSince = Date.now();
+        healthCache = { at: 0, promise: null };
+        const proc = client.pupBrowser && client.pupBrowser.process();
+        if (proc && proc.exitCode === null && !proc.killed) {
+            proc.kill('SIGKILL'); // watchBrowser lo detecta y reconecta
+        } else if (!isReconnecting) {
+            setState('disconnected');
+            scheduleReconnect();
+        }
+    } catch (e) {
+        console.error('Recuperación:', e.message || e);
+    } finally {
+        recovering = false;
+    }
+}
+setInterval(recoveryTick, 60 * 1000);
 
 // Al abrir una pestaña nueva, enviarle el estado actual
 io.on('connection', (socket) => {
@@ -1043,7 +1111,7 @@ async function readChatSince(chat, since) {
             }
             // El chat no avanza su cursor, así que se leerá en el próximo análisis
             console.error(`No se pudieron leer mensajes de ${getChatName(chat)}:`, e.message);
-            return null;
+            return { chatId, failed: true };
         }
     }
 
@@ -1122,8 +1190,15 @@ async function readNewMessages(kind, { full = false } = {}) {
     let contextText = '';
     const meta = {};       // chatId -> { name, timestamp }
     const newCursors = {}; // chatId -> último mensaje analizado
+    // Los que no se leyeron (fallo o demasiados chats) y aún no tenían marca: se apunta desde dónde seguir.
+    // Sin ella, el próximo análisis empezaría en la hora de este y sus mensajes se perderían.
+    const unread = [...withNews.slice(MAX_CHATS_PER_RUN).map(c => c.id._serialized),
+        ...results.filter(r => r && r.failed).map(r => r.chatId)];
+    for (const id of unread) {
+        if (!store.data.cursors[kind][id]) newCursors[id] = sinceFor(kind, id, full);
+    }
     for (const r of results) {
-        if (!r) continue;
+        if (!r || r.failed) continue;
         newCursors[r.chatId] = r.newCursor;
         if (r.text) {
             meta[r.chatId] = r.meta;
@@ -1559,13 +1634,29 @@ const MAX_ARCHIVED_TASKS = 300;
 // Una tarea hecha hace más de esto ya no impide crear otra parecida (tareas que se repiten, como pagos mensuales)
 const DONE_DEDUP_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 
-// Tareas con las que comparar para no duplicar: pendientes, hechas hace poco y descartadas por el usuario
-function dedupCandidates() {
+// Motivos de archivo que no significan "esto no es una tarea mía": pueden volver a pedirse más adelante
+const REPEATABLE_REASONS = new Set(['completada', 'revisión: ya no tenía sentido', 'revisión: repetida']);
+
+// Tareas con las que comparar para no duplicar: pendientes, hechas hace poco y descartadas por el usuario.
+// Con la hora del mensaje, lo que ya estaba hecho o archivado cuando llegó no cuenta: te lo están pidiendo otra vez.
+function dedupCandidates(messageAt = null) {
     const limit = Date.now() - DONE_DEDUP_WINDOW_MS;
+    const stillBlocks = (closedAt) => (closedAt || 0) > limit && !(messageAt && messageAt > (closedAt || 0));
     return {
-        current: store.data.tasks.filter(t => !t.completed || (t.completedAt || 0) > limit),
-        archived: store.data.archivedTasks.filter(t => t.reason !== 'completada' || (t.archivedAt || 0) > limit),
+        current: store.data.tasks.filter(t => !t.completed || stillBlocks(t.completedAt)),
+        archived: store.data.archivedTasks.filter(t => !REPEATABLE_REASONS.has(t.reason) || stillBlocks(t.archivedAt)),
     };
+}
+
+// Han cambiado la fecha de una tarea que ya tenías. No pisa un cambio tuyo posterior al mensaje.
+function applyNewDeadline(task, found) {
+    if (task.completed || !found.deadline || !task.deadline || found.deadline === task.deadline || !found.messageAt) return false;
+    if (found.messageAt <= Math.max(task.messageAt || 0, task.deadlineSetAt || 0)) return false;
+    task.deadline = found.deadline;
+    task.remindedOn = null; // que avise en la fecha nueva
+    task.messageAt = found.messageAt;
+    if (found.quote) task.quote = found.quote;
+    return true;
 }
 
 function newTask(fields) {
@@ -1656,6 +1747,7 @@ async function runTaskExtraction({ full = false } = {}) {
         const runStart = nowSec();
         const { contextText, meta, newCursors, chatsLeft } = await readNewMessages('tasks', { full });
         const added = [];
+        const updated = []; // tareas que ya tenías y a las que les han cambiado la fecha
         const discarded = { noEsTarea: 0, deOtros: 0, dudosa: 0, yaExistia: 0 };
 
         if (contextText) {
@@ -1663,7 +1755,6 @@ async function runTaskExtraction({ full = false } = {}) {
             const raw = await askGeminiForArray(prompt, TASK_ITEM_SCHEMA);
 
             const links = await resolveLinks(raw.map(t => t && t.sourceId));
-            const candidates = dedupCandidates();
             for (const t of raw) {
                 if (!t || !t.text || !String(t.text).trim()) continue;
 
@@ -1678,10 +1769,13 @@ async function runTaskExtraction({ full = false } = {}) {
                     messageAt: sourceMessageTime(t.quote, meta[t.sourceId]),
                 });
 
+                const candidates = dedupCandidates(task.messageAt);
+
                 // ¿Ya la tiene? Primero lo que diga la IA, después la comparación por parecido
                 const sameAs = byShortId.get(String(t.existingTaskId || '').trim().replace(/[\[\]]/g, ''))
                     || findDuplicate(task, candidates.current);
                 if (sameAs) {
+                    if (applyNewDeadline(sameAs, task)) updated.push(sameAs);
                     mergeInto(sameAs, task);
                     discarded.yaExistia++;
                     continue;
@@ -1693,16 +1787,15 @@ async function runTaskExtraction({ full = false } = {}) {
                 }
 
                 store.data.tasks.push(task);
-                candidates.current.push(task);
                 added.push(task);
             }
         }
 
         commitCursors('tasks', newCursors, runStart);
         store.save();
-        console.log(`Tareas: ${added.length} nuevas. Descartadas: ${discarded.noEsTarea} no eran tareas, `
+        console.log(`Tareas: ${added.length} nuevas, ${updated.length} con fecha cambiada. Descartadas: ${discarded.noEsTarea} no eran tareas, `
             + `${discarded.deOtros} de otras personas, ${discarded.dudosa} dudosas, ${discarded.yaExistia} ya existían.`);
-        return { added, discarded, chatsAnalyzed: Object.keys(meta).length, chatsLeft };
+        return { added, updated, discarded, chatsAnalyzed: Object.keys(meta).length, chatsLeft };
     });
 }
 
@@ -1743,7 +1836,7 @@ function taskPrompt(contextText) {
         .slice(0, 150);
     const byShortId = new Map(existing.map(t => [shortId(t.id), t]));
     const dismissed = store.data.archivedTasks
-        .filter(t => t.reason !== 'completada')
+        .filter(t => !REPEATABLE_REASONS.has(t.reason))
         .slice(-60)
         .map(t => `- ${t.text.slice(0, 160)} (chat: ${t.sourceName || '?'})`);
 
@@ -1754,8 +1847,10 @@ En algunos chats verás antes un "Contexto anterior" ya analizado: úsalo solo p
 ${taskCriteria(getUserName())}
 
 Evita duplicados:
-- Si una petición se repite en varios mensajes o chats, es UNA sola tarea.
+- Si una petición se repite en varios mensajes, es UNA sola tarea. Pero si personas distintas piden algo parecido y cada una espera lo suyo, son tareas distintas.
 - Si lo que encuentras ya está en la lista "Tareas que ya tiene" (aunque esté redactado distinto o venga de otro mensaje), pon su código en "existingTaskId". Si es nueva, deja "existingTaskId" vacío.
+- Si cambian la fecha de una tarea de esa lista, pon su código en "existingTaskId", isRealTask true y la fecha nueva en "deadline".
+- Si está marcada como "ya hecha" y solo la mencionan o la agradecen, no es tarea (isRealTask false). Si piden hacerla otra vez, es nueva: deja "existingTaskId" vacío.
 - No propongas nada parecido a la lista "Descartadas por el usuario": ya dijo que no son tareas para él.
 
 Para cada posible tarea devuelve:
@@ -2075,13 +2170,58 @@ async function runDailyDigest({ manual = false } = {}) {
     if (problems.length > 0) sections.push(`_Aviso: ${problems.join(' y ')}. Revisa el panel._`);
 
     const title = withSummary ? `Resumen diario · ${dateTitle}` : `Recordatorio de tareas · ${dateTitle}`;
-    await sendToSelf(`${BOT_MARKER} *${title}*\n\n${sections.join('\n\n')}`);
-
-    // Las que vencen hoy ya están avisadas
-    for (const t of dueToday) t.remindedOn = today;
+    const digest = {
+        date: today,
+        text: `${BOT_MARKER} *${title}*\n\n${sections.join('\n\n')}`,
+        dueIds: dueToday.map(t => t.id),
+        attempts: 0,
+        nextTryAt: 0,
+    };
+    if (manual) {
+        await sendToSelf(digest.text);
+        markReminded(digest.dueIds);
+        return { sent: true };
+    }
+    // El automático se guarda ya escrito antes de enviarlo: si WhatsApp falla (o la app se reinicia), se reintenta sin rehacerlo
+    store.data.scheduler.pendingDigest = digest;
+    store.data.scheduler.lastDigestDate = today;
     store.save();
-    console.log(`${withSummary ? 'Resumen diario' : 'Recordatorio'} enviado a tu WhatsApp.`);
-    return { sent: true };
+    return { sent: await sendPendingDigest() };
+}
+
+// Las tareas que vencen hoy ya están avisadas
+function markReminded(ids) {
+    const wanted = new Set(ids);
+    for (const t of store.data.tasks) if (wanted.has(t.id)) t.remindedOn = todayIso();
+    store.save();
+}
+
+const DIGEST_MAX_ATTEMPTS = 6;
+const DIGEST_RETRY_MS = 5 * 60 * 1000;
+
+async function sendPendingDigest() {
+    const digest = store.data.scheduler.pendingDigest;
+    if (!digest) return false;
+    if (digest.date !== todayIso() || digest.attempts >= DIGEST_MAX_ATTEMPTS) {
+        console.error('Resumen diario: no se pudo enviar; se descarta.');
+        store.data.scheduler.pendingDigest = null;
+        store.save();
+        return false;
+    }
+    if (Date.now() < digest.nextTryAt) return false;
+    digest.attempts++;
+    digest.nextTryAt = Date.now() + DIGEST_RETRY_MS;
+    store.save();
+    try {
+        await sendToSelf(digest.text);
+    } catch (e) {
+        console.error(`Resumen diario: no se pudo enviar (intento ${digest.attempts} de ${DIGEST_MAX_ATTEMPTS}); se reintentará en unos minutos:`, e.message || e);
+        return false;
+    }
+    store.data.scheduler.pendingDigest = null;
+    markReminded(digest.dueIds);
+    console.log('Resumen diario enviado a tu WhatsApp.');
+    return true;
 }
 
 // ---------- Programador (revisa cada minuto) ----------
@@ -2100,9 +2240,9 @@ async function schedulerTick() {
         const digestAt = new Date(now);
         digestAt.setHours(h, m, 0, 0);
 
-        if (now >= digestAt && store.data.scheduler.lastDigestDate !== today) {
-            store.data.scheduler.lastDigestDate = today;
-            store.save();
+        if (store.data.scheduler.pendingDigest) {
+            await sendPendingDigest(); // el de hoy, que no salió a la primera
+        } else if (now >= digestAt && store.data.scheduler.lastDigestDate !== today) {
             const lateHours = (now - digestAt) / 3600000;
             if (lateHours > DIGEST_CATCH_UP_HOURS) {
                 console.log('Resumen diario de hoy omitido: la app no estaba abierta a la hora programada.');
@@ -2110,10 +2250,13 @@ async function schedulerTick() {
                 console.log('Preparando el resumen diario...');
                 await runDailyDigest();
             }
+            // Si no había nada que enviar (o llegó tarde), el de hoy queda igualmente resuelto
+            store.data.scheduler.lastDigestDate = today;
+            store.save();
         }
 
         // Tareas que vencen hoy y aún no se avisaron (por ejemplo, encontradas después del resumen diario)
-        if (settings.deadlineReminders && store.data.scheduler.lastDigestDate === today) {
+        if (settings.deadlineReminders && store.data.scheduler.lastDigestDate === today && !store.data.scheduler.pendingDigest) {
             const due = store.data.tasks.filter(t => !t.completed && t.deadline === today && t.remindedOn !== today);
             if (due.length > 0) {
                 await sendToSelf(`${BOT_MARKER} *Recordatorio: vence hoy*\n\n${due.map(t => taskLine(t, false)).join('\n')}`);
@@ -2368,13 +2511,15 @@ async function handleBusyIncoming(msg) {
         let name = chatId.split('@')[0];
         try { name = getChatName(await msg.getChat()); } catch (e) { /* se usa el número */ }
         const links = await resolveLinks([chatId]).catch(() => ({}));
-        entry = {
+        // Mientras se consultaba el nombre pudo llegar otro mensaje suyo (varias fotos a la vez) y crear ya la ficha
+        entry = busy.inbox.find(e => e.chatId === chatId);
+        if (!entry) entry = {
             chatId, name, link: links[chatId] || 'https://web.whatsapp.com/',
             firstAt: Date.now(), lastAt: Date.now(), count: 0, lastText,
             summary: '', urgent: false, urgentNotified: false,
             replied: false, replyText: '', answeredByUser: false,
         };
-        busy.inbox.unshift(entry);
+        if (!busy.inbox.includes(entry)) busy.inbox.unshift(entry);
         if (busy.inbox.length > BUSY_MAX_INBOX) busy.inbox.length = BUSY_MAX_INBOX;
     }
     entry.count++;
@@ -2559,11 +2704,16 @@ const commandHandlers = {
         await replyCommand(`*${title}*\n\n${formatSummaryLines(result.items)}`);
     },
 
-    async tareas() {
-        const { added } = await runTaskExtraction();
+    async tareas(args) {
+        const full = /^(completo|todo|7 ?dias)$/i.test(normalizeCommandArg(args)); // vuelve a mirar los últimos 7 días
+        const { added, updated } = await runTaskExtraction({ full });
         const pending = store.data.tasks.filter(t => !t.completed).length;
+        if (added.length > 0 || updated.length > 0) io.emit('update_tasks');
+        if (updated.length > 0) {
+            await replyCommand(`*Cambio de fecha*\n${updated.slice(0, 10).map(t => taskLine(t)).join('\n')}`);
+        }
         if (added.length === 0) {
-            await replyCommand(`*No hay tareas nuevas.* Tienes ${pending} pendientes; escribe /pendientes para verlas.`);
+            if (updated.length === 0) await replyCommand(`*No hay tareas nuevas.* Tienes ${pending} pendientes; escribe /pendientes para verlas.`);
             return;
         }
         const lines = added.slice(0, 15).map(t => taskLine(t));
@@ -2724,7 +2874,8 @@ function mcpChatInfo(chat) {
     };
 }
 
-async function mcpReadChat({ query, count, days }) {
+// Busca un chat por id o por nombre. Devuelve { chat } o { candidates } si no está claro cuál es
+async function mcpFindChat(query) {
     const chats = await mcpChats();
     let chat = chats.find(c => c.id._serialized === query);
     if (!chat) {
@@ -2735,6 +2886,12 @@ async function mcpReadChat({ query, count, days }) {
         else if (matches.length === 1) chat = matches[0];
         else return { candidates: matches.slice(0, 15).map(mcpChatInfo) };
     }
+    return { chat };
+}
+
+async function mcpReadChat({ query, count, days }) {
+    const { chat, candidates } = await mcpFindChat(query);
+    if (candidates) return { candidates };
 
     // Se piden algunos de más: los comandos y avisos de la propia app no se muestran
     let messages = await chat.fetchMessages({ limit: count + 20 });
@@ -2753,7 +2910,57 @@ async function mcpReadChat({ query, count, days }) {
     return { name: getChatName(chat), isGroup: !!chat.isGroup, lines: lines.slice(-count) };
 }
 
+// Mensajes propuestos por Claude: solo salen si respondes "sí" en tu propio chat
+const outbox = createOutbox({
+    store,
+    notify: (text) => sendToSelf(`${BOT_MARKER} ${text}`),
+    deliver: async (chatId, text) => {
+        if (!isClientReady()) throw new Error('WhatsApp no está conectado');
+        await client.sendMessage(chatId, text);
+    },
+    isEnabled: () => store.data.settings.claudeSend !== false,
+});
+
+async function mcpProposeMessage({ query, text }) {
+    if (store.data.settings.claudeSend === false) {
+        return { error: 'El usuario tiene desactivado que Claude prepare mensajes (panel de WA Automator, en Recordatorios). Ofrécele el texto para que lo copie.' };
+    }
+    const { chat, candidates } = await mcpFindChat(query);
+    if (candidates) return { candidates };
+    const chatId = chat.id._serialized;
+    // Nunca a tu propio chat: ahí es donde se confirman los mensajes y se dan órdenes a la app
+    if (isOwnChat(chatId)) return { error: 'No se pueden enviar mensajes al propio chat del usuario.' };
+    if (!/@(c\.us|lid|g\.us)$/.test(chatId)) return { error: 'En ese chat no se puede escribir (es un canal o una lista de difusión).' };
+    let detail = 'grupo';
+    if (!chat.isGroup) {
+        const phone = /wa\.me\/(\d+)/.exec((await resolveLinks([chatId]))[chatId] || '');
+        detail = phone ? `+${phone[1]}` : 'número no disponible';
+    } else if (Array.isArray(chat.participants) && chat.participants.length) {
+        detail = `grupo de ${chat.participants.length} personas`;
+    }
+    return outbox.propose({ chatId, name: oneLine(getChatName(chat), 80), detail, text });
+}
+
+// Tu respuesta ("sí" / "no") en tu propio chat
+const handledReplyIds = new Set();
+async function handleOutboxReply(msg) {
+    if (!msg.fromMe || !isClientReady() || msg.type !== 'chat') return;
+    if (!isOwnChat(msg.to || (msg.id && msg.id.remote))) return;
+    const id = msg.id && msg.id._serialized;
+    if (!id || handledReplyIds.has(id)) return;
+    handledReplyIds.add(id);
+    if (handledReplyIds.size > 200) handledReplyIds.delete(handledReplyIds.values().next().value);
+    if (!msg.timestamp || Date.now() / 1000 - msg.timestamp > MAX_COMMAND_AGE_S) return;
+    await outbox.handleReply(msg.body, msg.timestamp * 1000);
+}
+client.on('message_create', (msg) => {
+    handleOutboxReply(msg).catch(e => console.error('Mensajes de Claude:', e.message || e));
+});
+
 const mcpDeps = {
+    proposeMessage: mcpProposeMessage,
+    messageStatus: outbox.status,
+    maxMessageLength: outbox.MAX_TEXT,
     nowDescription, todayIso, isoDate, daysUntil, relativeDay, isValidIsoDate, formatDayTime,
     normalize: normalizeForMatch,
     describeError: describeAiError,
@@ -2836,7 +3043,7 @@ app.post('/api/tasks/extract', requireWhatsApp, async (req, res) => {
     try {
         const full = !!(req.body && req.body.full);
         const result = await runTaskExtraction({ full });
-        res.json({ success: true, added: result.added.length, discarded: result.discarded, chatsAnalyzed: result.chatsAnalyzed, chatsLeft: result.chatsLeft, tasks: publicTasks() });
+        res.json({ success: true, added: result.added.length, updated: result.updated.length, discarded: result.discarded, chatsAnalyzed: result.chatsAnalyzed, chatsLeft: result.chatsLeft, tasks: publicTasks() });
     } catch (error) {
         console.error('Error al extraer tareas:', error);
         res.status(500).json({ success: false, error: describeAiError(error) });
@@ -2904,21 +3111,64 @@ app.post('/api/tasks/:id', (req, res) => {
     res.json({ success: true, task });
 });
 
+// ---------- Aviso por correo si WhatsApp se desconecta ----------
+// Quien vigila es una tarea programada del alojamiento (lib/vigilar.php), que funciona aunque esta app esté caída.
+
+const HEALTH_CACHE_MS = 20000;
+let healthCache = { at: 0, promise: null };
+
+// 'connected' solo si WhatsApp Web contesta de verdad (Chromium puede quedarse bloqueado sin avisar)
+function healthStatus() {
+    if (waState !== 'connected') return Promise.resolve(waState);
+    if (!healthCache.promise || Date.now() - healthCache.at > HEALTH_CACHE_MS) {
+        const check = Promise.race([client.getState(), sleep(15000).then(() => { throw new Error('sin respuesta'); })])
+            .then(state => (state === 'CONNECTED' ? 'connected' : 'desconectado'), () => 'bloqueado');
+        healthCache = { at: Date.now(), promise: check };
+    }
+    return healthCache.promise;
+}
+
+// Deja en la carpeta de datos el vigilante y su configuración (la carpeta del despliegue cambia en cada versión)
+function writeWatcherFiles() {
+    if (!config.IS_HOSTINGER || !config.PUBLIC_URL) return;
+    const settings = store.data.settings;
+    try {
+        fs.copyFileSync(path.join(__dirname, 'lib', 'vigilar.php'), path.join(config.STORE_DIR, 'vigilar.php'));
+        fs.writeFileSync(path.join(config.STORE_DIR, 'vigilancia.json'), JSON.stringify({
+            activo: settings.disconnectAlert !== false,
+            para: settings.alertEmail || config.CONTACT_EMAIL,
+            de: config.CONTACT_EMAIL,
+            url: `${config.PUBLIC_URL}/salud`,
+            panel: `${config.PUBLIC_URL}/panel`,
+            zona: process.env.TZ,
+        }));
+    } catch (e) {
+        console.error('Aviso de desconexión: no se pudo guardar la configuración:', e.message);
+    }
+}
+
 // Ajustes de recordatorios
 app.get('/api/settings', (req, res) => {
-    res.json({ success: true, settings: store.data.settings, userName: isClientReady() ? getUserName() : '' });
+    res.json({ success: true, alerts: { available: config.IS_HOSTINGER, defaultEmail: config.CONTACT_EMAIL }, settings: store.data.settings, userName: isClientReady() ? getUserName() : '' });
 });
 
 app.post('/api/settings', (req, res) => {
     const body = req.body || {};
     const settings = store.data.settings;
-    for (const key of ['dailyDigest', 'deadlineReminders', 'sendManualSummary', 'transcribeAudios']) {
+    // Primero se comprueba todo: si algo no es válido, no se cambia nada
+    const email = body.alertEmail === undefined ? null : String(body.alertEmail).trim();
+    if (email && (email.length > 120 || !/^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(email))) {
+        return res.status(400).json({ success: false, error: 'El correo no es válido' });
+    }
+    if (body.dailyDigestTime !== undefined
+        && (typeof body.dailyDigestTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.dailyDigestTime))) {
+        return res.status(400).json({ success: false, error: 'Hora no válida (usa HH:MM)' });
+    }
+    if (email !== null) settings.alertEmail = email;
+    for (const key of ['dailyDigest', 'deadlineReminders', 'sendManualSummary', 'transcribeAudios', 'disconnectAlert', 'claudeSend']) {
         if (typeof body[key] === 'boolean') settings[key] = body[key];
     }
     if (body.dailyDigestTime !== undefined) {
-        if (typeof body.dailyDigestTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.dailyDigestTime)) {
-            return res.status(400).json({ success: false, error: 'Hora no válida (usa HH:MM)' });
-        }
         if (body.dailyDigestTime !== settings.dailyDigestTime) {
             settings.dailyDigestTime = body.dailyDigestTime;
             // Si la nueva hora aún no ha llegado hoy, que se envíe hoy a esa hora
@@ -2931,6 +3181,7 @@ app.post('/api/settings', (req, res) => {
         }
     }
     store.save();
+    writeWatcherFiles();
     res.json({ success: true, settings });
 });
 
@@ -2997,6 +3248,7 @@ app.post('/api/logout', async (req, res) => {
     // El modo ocupado no sigue activo para la cuenta siguiente
     cancelBusyPending();
     store.data.busy.active = false;
+    outbox.discardAll(); // ni los mensajes de Claude sin confirmar
     store.save();
 
     let ok = true;
@@ -3244,6 +3496,7 @@ store.init()
             const where = result.backend === 'mysql' ? 'MySQL' : 'archivo store.json';
             // Las copias que arranquen después (otros dominios) reenviarán su tráfico a este socket
             instance.registerPrimary(server);
+            writeWatcherFiles();
             if (config.HOSTED) {
                 console.log(`Servidor web en marcha${config.DOMAINS.length ? ` en https://${config.DOMAINS[0]}` : ''}. Zona horaria: ${process.env.TZ}. Datos: ${where}.`);
             } else {

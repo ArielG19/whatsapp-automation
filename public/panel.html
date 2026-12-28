@@ -315,6 +315,17 @@
                             </div>
                         </div>
 
+                        <div class="setting-row hidden" id="row-disconnect-alert">
+                            <div class="setting-text">
+                                <div class="setting-title">Correo si WhatsApp se desconecta</div>
+                                <div class="setting-desc">Si pasan 10 minutos sin conexión, te llega un correo a esta dirección, y otro cuando vuelva.</div>
+                                <input type="email" id="set-alert-email" class="text-input" maxlength="120" aria-label="Correo para los avisos" autocomplete="email">
+                            </div>
+                            <div class="setting-control">
+                                <label class="switch"><input type="checkbox" id="set-disconnect-alert"><span class="slider"></span></label>
+                            </div>
+                        </div>
+
                         <div class="setting-row">
                             <div class="setting-text">
                                 <div class="setting-title">Transcribir notas de voz</div>
@@ -333,7 +344,7 @@
                             <span>Enviar resumen diario ahora</span>
                         </button>
                     </div>
-                    <p class="settings-note">Los recordatorios solo se envían mientras la app está abierta en este ordenador. Si estaba cerrada a la hora del resumen, se envía al abrirla (hasta 6 horas después).</p>
+                    <p class="settings-note">Los recordatorios solo se envían mientras la app está en marcha. Si estaba parada a la hora del resumen, se envía al arrancar (hasta 6 horas después).</p>
 
                     <div id="claude-section" class="claude-section hidden">
                         <h2>Conectar con Claude</h2>
@@ -342,9 +353,20 @@
                             <code id="claude-url"></code>
                             <button id="btn-claude-copy" class="btn-outline">Copiar</button>
                         </div>
-                        <div id="claude-grants" class="settings-list"></div>
+                        <div class="settings-list">
+                            <div class="setting-row">
+                                <div class="setting-text">
+                                    <div class="setting-title">Contestar mensajes con Claude</div>
+                                    <div class="setting-desc">Claude prepara el texto y te llega a tu propio chat de WhatsApp. Solo se envía si respondes <b>sí</b>.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="switch"><input type="checkbox" id="set-claude-send"><span class="slider"></span></label>
+                                </div>
+                            </div>
+                            <div id="claude-grants" class="claude-grants"></div>
+                        </div>
                         <div class="settings-status" id="claude-status" role="status"></div>
-                        <p class="settings-note">Lo que Claude lea de tus chats se envía a Anthropic para poder responderte. No puede escribir a tus contactos, pero si le pides activar el modo ocupado, la app contestará por ti.</p>
+                        <p class="settings-note">Lo que Claude lea de tus chats se envía a Anthropic para poder responderte. Si le pides activar el modo ocupado, la app contestará por ti sin preguntarte cada vez.</p>
                     </div>
                 </div>
             </section>

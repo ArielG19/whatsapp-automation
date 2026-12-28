@@ -95,7 +95,7 @@ function strength(pw) {
 }
 
 function normalizedUsername() {
-    return usernameInput.value.trim().toLowerCase();
+    return usernameInput.value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase(); // sin tildes, igual que el servidor
 }
 
 function updateMeter() {

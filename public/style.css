@@ -463,6 +463,8 @@ a.logout-btn { text-decoration: none; }
     flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: all;
     background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; padding: 0.6rem 0.8rem; font-size: 0.9rem;
 }
+.claude-grants .setting-row { border-top: 1px solid var(--border-color); }
+#set-alert-email { margin-top: 0.6rem; max-width: 320px; }
 .connect-lead { color: var(--text-secondary); margin-bottom: 1.25rem; }
 .connect-box { text-align: left; font-size: 0.9rem; line-height: 1.5; color: var(--text-secondary); border: 1px solid var(--border-color); border-radius: 10px; padding: 0.9rem 1rem; }
 .connect-box ul { margin: 0.25rem 0 0.7rem; padding-left: 1.2rem; }
