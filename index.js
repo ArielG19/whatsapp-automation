@@ -16,6 +16,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const store = require('./lib/store');
 const createAuth = require('./lib/auth');
+const createMcpAuth = require('./lib/mcp-auth');
+const { handleMcpRequest } = require('./lib/mcp');
 const { findDuplicate, mergeInto, mergeDuplicates } = require('./lib/dedupe');
 const { parseCommand, isCommandText, parseBusyArgs, HELP_TEXT } = require('./lib/commands');
 
@@ -39,9 +41,14 @@ function isPublicPath(p) {
     return p === '/' || p.startsWith('/brand/') || p === '/favicon.ico' || p === '/robots.txt' || p === '/site.webmanifest';
 }
 
+// Rutas del conector de Claude: no usan la sesión del panel (llevan su propia clave), así que admiten también su web como origen
+const MCP_PATH_RE = /^\/(?:(?:mcp|authorize|token|register|revoke)\/?$|\.well-known\/oauth-)/;
+const CLAUDE_ORIGINS = new Set(['https://claude.ai', 'https://claude.com']);
+
 function isAllowedRequest(req) {
     const host = String(req.headers.host || '').toLowerCase();
-    const origin = req.headers.origin;
+    let origin = req.headers.origin;
+    if (CLAUDE_ORIGINS.has(origin) && MCP_PATH_RE.test(String(req.url).split('?')[0])) origin = undefined;
     if (ALLOWED_HOSTS.size > 0) {
         return ALLOWED_HOSTS.has(host) && (!origin || ALLOWED_ORIGINS.has(origin));
     }
@@ -103,6 +110,26 @@ if (SETUP_REQUIRED) {
     });
 }
 
+// --- Conector de Claude (MCP): alta, permiso y claves ---
+const mcpAuth = config.PUBLIC_URL ? createMcpAuth({ store, auth, publicUrl: config.PUBLIC_URL }) : null;
+if (mcpAuth) {
+    app.use(mcpAuth.router);
+    app.all('/mcp', (req, res, next) => {
+        res.setHeader('Cache-Control', 'no-store');
+        next();
+    }, mcpAuth.requireAccess, (req, res, next) => {
+        if (req.method === 'POST') return next();
+        // Cada petición es independiente: no hay canal abierto (GET) ni sesión que cerrar (DELETE)
+        res.setHeader('Allow', 'POST');
+        res.status(405).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Método no permitido' }, id: null });
+    }, express.json({ limit: '200kb' }), (req, res) => {
+        handleMcpRequest(req, res, mcpDeps).catch((e) => {
+            console.error('Error en el conector de Claude:', e);
+            if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Error interno' }, id: null });
+        });
+    });
+}
+
 // Las acciones (POST) exigen una cabecera propia que otras webs no pueden enviar
 app.use('/api', (req, res, next) => {
     if (req.method !== 'GET' && req.headers['x-wa-panel'] !== '1') {
@@ -140,6 +167,28 @@ app.get(['/login', '/login.html'], (req, res) => {
 app.get('/login.js', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'login.js')));
 app.get('/style.css', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'style.css')));
 
+// Página para dar permiso a Claude. Es visible sin sesión (incluye el acceso), pero aprobar exige haber entrado.
+if (mcpAuth) {
+    app.get('/conectar', (req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+        res.sendFile(path.join(PUBLIC_DIR, 'conectar.html'));
+    });
+    app.get('/conectar.js', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'conectar.js')));
+    app.get('/api/mcp/request/:id', (req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+        const request = mcpAuth.describeRequest(req.params.id);
+        if (!request) return res.status(404).json({ success: false, error: 'La solicitud ha caducado. Vuelve a Claude y pulsa Conectar otra vez.' });
+        res.json({ success: true, request, authenticated: auth.isAuthenticated(req), user: auth.currentUser(req) });
+    });
+    app.post('/api/mcp/request/:id', (req, res) => {
+        const approve = !!(req.body && req.body.approve === true);
+        if (approve && !auth.isAuthenticated(req)) return res.status(401).json({ success: false, error: 'Inicia sesión primero.' });
+        const redirect = mcpAuth.resolveRequest(req.params.id, { approve, user: auth.currentUser(req) || auth.ADMIN_USERNAME });
+        if (!redirect) return res.status(404).json({ success: false, error: 'La solicitud ha caducado. Vuelve a Claude y pulsa Conectar otra vez.' });
+        res.json({ success: true, redirect });
+    });
+}
+
 // A partir de aquí, todo exige sesión iniciada
 app.use((req, res, next) => {
     if (auth.isAuthenticated(req)) return next();
@@ -168,7 +217,21 @@ app.post('/api/users', (req, res) => auth.createUser(req, res).catch((e) => {
     console.error('Error al crear usuario:', e);
     res.status(500).json({ success: false, error: 'No se pudo crear el usuario.' });
 }));
-app.delete('/api/users/:username', (req, res) => auth.deleteUser(req, res));
+app.delete('/api/users/:username', (req, res) => {
+    auth.deleteUser(req, res);
+    // Lo que ese usuario conectó con Claude también deja de valer
+    if (mcpAuth && res.statusCode === 200) mcpAuth.revokeUser(auth.normalizeUsername(req.params.username));
+});
+
+// Accesos concedidos a Claude: verlos y retirarlos
+app.get('/api/mcp/access', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, url: mcpAuth ? mcpAuth.mcpUrl.href : null, grants: mcpAuth ? mcpAuth.listGrants() : [] });
+});
+app.delete('/api/mcp/access/:id', (req, res) => {
+    if (!mcpAuth || !mcpAuth.revokeGrant(req.params.id)) return res.status(404).json({ success: false, error: 'Ese acceso ya no existe.' });
+    res.json({ success: true, grants: mcpAuth.listGrants() });
+});
 app.use(express.static(PUBLIC_DIR, { index: false }));
 
 // Inicializar IA
@@ -887,7 +950,7 @@ function formatDayTime(unixSeconds) {
 }
 
 // Convierte un mensaje en una línea de texto para la IA (o null si no aporta nada)
-async function messageToLine(m, chat) {
+async function messageToLine(m, chat, { waitForAudio = true } = {}) {
     let body = (m.body || '').trim();
 
     // No analizar los mensajes que envía esta misma app
@@ -910,7 +973,7 @@ async function messageToLine(m, chat) {
 
     // Notas de voz: lo que se dijo, transcrito con Gemini
     if (isAudioMessage(m) && transcriptionEnabled()) {
-        body = formatAudioBody(m, await transcriptForAnalysis(m), mediaLabel || 'nota de voz');
+        body = formatAudioBody(m, waitForAudio ? await transcriptForAnalysis(m) : cachedTranscript(m), mediaLabel || 'nota de voz');
     }
 
     // Encuestas y eventos de WhatsApp: el texto solo trae el título; añadir opciones, fecha y descripción
@@ -2639,6 +2702,94 @@ async function handleAudioMessage(msg) {
 client.on('message_create', (msg) => {
     handleAudioMessage(msg).catch(e => console.error('Notas de voz:', e.message || e));
 });
+
+// ---------- Conector de Claude (MCP) ----------
+// Lo que las herramientas de lib/mcp.js pueden hacer con WhatsApp y las tareas
+
+const MCP_AUDIO_WAIT_MS = 20000;
+
+async function mcpChats() {
+    return (await client.getChats())
+        .filter(isAnalyzableChat)
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+}
+
+function mcpChatInfo(chat) {
+    return {
+        id: chat.id._serialized,
+        nombre: getChatName(chat),
+        tipo: chat.isGroup ? 'grupo' : 'persona',
+        sin_leer: chat.unreadCount > 0 ? chat.unreadCount : 0,
+        ultimo_mensaje: formatDayTime(chat.timestamp),
+    };
+}
+
+async function mcpReadChat({ query, count, days }) {
+    const chats = await mcpChats();
+    let chat = chats.find(c => c.id._serialized === query);
+    if (!chat) {
+        const wanted = normalizeForMatch(query);
+        const matches = wanted ? chats.filter(c => normalizeForMatch(getChatName(c)).includes(wanted)) : [];
+        const exact = matches.filter(c => normalizeForMatch(getChatName(c)) === wanted);
+        if (exact.length === 1) chat = exact[0];
+        else if (matches.length === 1) chat = matches[0];
+        else return { candidates: matches.slice(0, 15).map(mcpChatInfo) };
+    }
+
+    // Se piden algunos de más: los comandos y avisos de la propia app no se muestran
+    let messages = await chat.fetchMessages({ limit: count + 20 });
+    if (days) messages = messages.filter(m => m.timestamp > nowSec() - days * DAY);
+    messages = messages.slice(-(count + 20));
+    // Todas las notas de voz a la vez y con un tope de espera; las que no lleguen salen como "[nota de voz]"
+    if (transcriptionEnabled()) {
+        const pending = messages.filter(m => isAudioMessage(m) && !cachedTranscript(m)).map(m => transcribeMessage(m).catch(() => null));
+        if (pending.length) await Promise.race([Promise.all(pending), sleep(MCP_AUDIO_WAIT_MS)]);
+    }
+    const lines = [];
+    for (const m of messages) {
+        const line = await messageToLine(m, chat, { waitForAudio: false });
+        if (line) lines.push(line);
+    }
+    return { name: getChatName(chat), isGroup: !!chat.isGroup, lines: lines.slice(-count) };
+}
+
+const mcpDeps = {
+    nowDescription, todayIso, isoDate, daysUntil, relativeDay, isValidIsoDate, formatDayTime,
+    normalize: normalizeForMatch,
+    describeError: describeAiError,
+    isReady: isClientReady,
+    needsQr: () => waState === 'waiting',
+    tasks: () => store.data.tasks,
+    sortedPendingTasks,
+    saveTasks() {
+        store.save();
+        io.emit('update_tasks'); // que el panel abierto se actualice
+    },
+    lastSummary: () => store.data.lastSummary,
+    runPanelSummary,
+    async listChats({ search, unreadOnly, limit }) {
+        const wanted = normalizeForMatch(search);
+        return (await mcpChats())
+            .filter(c => (!wanted || normalizeForMatch(getChatName(c)).includes(wanted)) && (!unreadOnly || c.unreadCount > 0))
+            .slice(0, limit).map(mcpChatInfo);
+    },
+    readChat: mcpReadChat,
+    busyReasons: () => Object.keys(BUSY_REASONS),
+    busyState() {
+        const busy = store.data.busy;
+        return {
+            activo: busy.active,
+            motivo: busy.active ? busyStatusText(busy) : undefined,
+            hasta: busy.active ? (busy.until ? formatDayTime(busy.until / 1000) : 'hasta que lo desactive') : undefined,
+            te_escribieron: busy.inbox.map(e => ({ nombre: e.name, mensajes: e.count, urgente: !!e.urgent, resumen: e.summary || e.lastText })),
+        };
+    },
+    async setBusy({ active, reason, customText, minutes }) {
+        // Al activarlo sin decir la duración: hasta desactivarlo (igual que el comando /ocupado)
+        const durationMinutes = minutes !== undefined ? minutes : (active && !store.data.busy.active ? 0 : undefined);
+        await setBusyMode({ active, reason, customText, durationMinutes });
+    },
+};
 
 // ---------- Endpoints ----------
 

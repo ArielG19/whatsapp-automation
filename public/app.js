@@ -1056,10 +1056,69 @@ busyIndicator.addEventListener('click', () => {
 
 // Actualizaciones en directo (nuevos mensajes, respuestas, fin del tiempo)
 socket.on('busy_update', () => loadBusy());
+socket.on('update_tasks', () => loadTasks());
+
+// --- CONEXIÓN CON CLAUDE ---
+const claudeGrants = document.getElementById('claude-grants');
+const claudeStatus = document.getElementById('claude-status');
+let claudeUrl = '';
+
+function renderClaudeGrants(grants) {
+    const date = (ms) => new Date(ms).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    claudeGrants.innerHTML = grants.length === 0
+        ? '<div class="setting-row"><div class="setting-desc">Claude todavía no tiene acceso.</div></div>'
+        : grants.map(g => `
+            <div class="setting-row">
+                <div class="setting-text">
+                    <div class="setting-title">${escapeHtml(g.name)}</div>
+                    <div class="setting-desc">Conectado el ${date(g.createdAt)}. Último uso: ${g.lastUsedAt ? date(g.lastUsedAt) : 'nunca'}.</div>
+                </div>
+                <div class="setting-control"><button class="btn-outline" data-revoke="${escapeHtml(g.id)}">Retirar acceso</button></div>
+            </div>`).join('');
+}
+
+async function loadClaudeAccess() {
+    try {
+        const data = await fetch('/api/mcp/access').then(r => r.json());
+        if (!data.success || !data.url) return;
+        claudeUrl = data.url;
+        document.getElementById('claude-url').textContent = data.url;
+        document.getElementById('claude-section').classList.remove('hidden');
+        renderClaudeGrants(data.grants);
+    } catch (e) {
+        console.error(e);
+    }
+}
+
+claudeGrants.addEventListener('click', async (e) => {
+    const button = e.target.closest('[data-revoke]');
+    if (!button || !confirm('¿Retirar el acceso? Claude dejará de poder leer tus chats y tareas.')) return;
+    button.disabled = true;
+    try {
+        await fetch(`/api/mcp/access/${encodeURIComponent(button.dataset.revoke)}`, { method: 'DELETE', headers: { 'X-WA-Panel': '1' } });
+        claudeStatus.textContent = 'Acceso retirado';
+    } catch (err) {
+        claudeStatus.textContent = 'Error de conexión';
+    }
+    loadClaudeAccess();
+});
+
+document.getElementById('btn-claude-copy').addEventListener('click', async () => {
+    try {
+        await navigator.clipboard.writeText(claudeUrl);
+        claudeStatus.textContent = 'Dirección copiada';
+    } catch (e) {
+        claudeStatus.textContent = 'No se pudo copiar: selecciónala a mano';
+    }
+    setTimeout(() => { claudeStatus.textContent = ''; }, 4000);
+});
+
+// Al abrir los ajustes, la lista de accesos se pone al día
+document.querySelector('.menu-item[data-target="view-settings"]').addEventListener('click', loadClaudeAccess);
 
 // --- INICIO ---
 // El script se carga al final del <body>, así que el DOM ya está listo
 (async () => {
     await migrateLocalTasks();
-    await Promise.all([loadTasks(), loadLastSummary(), loadSettings(), loadBusy()]);
+    await Promise.all([loadTasks(), loadLastSummary(), loadSettings(), loadBusy(), loadClaudeAccess()]);
 })();

@@ -453,6 +453,24 @@ a.logout-btn { text-decoration: none; }
 }
 .settings-status { font-size: 0.88rem; color: var(--primary); }
 .settings-status.error { color: #b91c1c; }
+/* Conexión con Claude */
+.claude-section { max-width: 760px; margin-top: 2.25rem; }
+.claude-section h2 { font-size: 1.1rem; margin-bottom: 0.4rem; color: var(--text-main); }
+.claude-url {
+    display: flex; align-items: center; gap: 0.75rem; margin: 0.9rem 0;
+}
+.claude-url code {
+    flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: all;
+    background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; padding: 0.6rem 0.8rem; font-size: 0.9rem;
+}
+.connect-lead { color: var(--text-secondary); margin-bottom: 1.25rem; }
+.connect-box { text-align: left; font-size: 0.9rem; line-height: 1.5; color: var(--text-secondary); border: 1px solid var(--border-color); border-radius: 10px; padding: 0.9rem 1rem; }
+.connect-box ul { margin: 0.25rem 0 0.7rem; padding-left: 1.2rem; }
+.connect-box ul:last-child { margin-bottom: 0; }
+.connect-dest { margin: 0.9rem 0; font-size: 0.9rem; color: var(--text-secondary); }
+.connect-warning { margin-bottom: 0.9rem; font-size: 0.88rem; color: #b45309; }
+.connect-foot { margin-top: 0.9rem; font-size: 0.82rem; color: var(--text-muted); }
+
 .settings-note { max-width: 760px; margin-top: 1rem; font-size: 0.85rem; color: var(--text-muted); line-height: 1.5; }
 
 /* Descartar una tarea */

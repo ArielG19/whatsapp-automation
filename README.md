@@ -40,6 +40,17 @@ Abre `http://localhost:3000/panel` y escanea el código QR con WhatsApp (Disposi
 - No se suben al repositorio: `.env` (claves y contraseñas), `.wwebjs_auth/` (sesión de WhatsApp: quien la tenga entra en tu cuenta), `data/` (tareas y resúmenes con texto de tus chats) ni `import/`.
 - `whatsapp-web.js` no es una API oficial de WhatsApp: úsalo con moderación.
 
+## Conectar con Claude (MCP)
+
+Con la app en un servidor con HTTPS, Claude puede consultar tus chats y gestionar tus tareas:
+
+1. En Claude, añade un conector personalizado con la dirección `https://tu-dominio/mcp`.
+2. Pulsa Conectar, entra con tu usuario del panel y elige Permitir.
+
+Puede ver y leer chats (sin los archivados), pedir el resumen, ver, completar y posponer tareas, y manejar el modo ocupado. No tiene herramientas para enviar mensajes, aunque con el modo ocupado activo la app contesta por ti.
+
+El acceso usa OAuth 2.1 con PKCE y solo se entrega a Claude o a Claude Code en un ordenador. Las claves de acceso se guardan solo como hash, y cada acceso se puede retirar desde el panel (Recordatorios). Lo que Claude lee de tus chats se envía a Anthropic.
+
 ## Desplegar en un servidor
 
 La app detecta sola cuándo corre en Hostinger (alojamiento compartido con Node.js): usa el dominio de la web, guarda la sesión y los datos en una carpeta persistente fuera del despliegue, descarga Chromium la primera vez y lo ejecuta en modo de un solo proceso y con pocos hilos (los alojamientos compartidos limitan ambos).

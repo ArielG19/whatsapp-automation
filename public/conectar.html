@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>WA Automator: conectar con Claude</title>
+    <meta name="theme-color" content="#059669">
+    <link rel="icon" href="/favicon.ico?v=2" sizes="48x48">
+    <link rel="icon" href="/brand/icon.svg?v=2" type="image/svg+xml">
+    <link rel="stylesheet" href="/style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+
+<body class="page-scroll">
+    <div class="auth-layout">
+        <div class="auth-card connect-card">
+            <h2 class="brand-lockup"><img src="/brand/icon.svg?v=2" alt="" width="34" height="34"><span><b>WA</b> <span class="light">Automator</span></span></h2>
+            <p class="connect-lead" id="connect-lead">Cargando...</p>
+
+            <form id="connect-login" class="hidden" autocomplete="on">
+                <label for="username" class="login-label">Usuario</label>
+                <input type="text" id="username" name="username" class="login-input" autocomplete="username"
+                    autocapitalize="none" autocorrect="off" spellcheck="false" required>
+                <label for="password" class="login-label" style="margin-top: 0.9rem;">Contraseña</label>
+                <input type="password" id="password" name="password" class="login-input" autocomplete="current-password" required>
+                <button type="submit" class="btn-primary login-button" id="login-button" style="margin-top: 1rem;">Entrar</button>
+            </form>
+
+            <div id="connect-consent" class="hidden">
+                <div class="connect-box">
+                    <b>Podrá</b>
+                    <ul>
+                        <li>Leer tus chats y sus notas de voz transcritas</li>
+                        <li>Ver tus tareas, marcarlas como hechas y cambiar su fecha</li>
+                        <li>Pedir el resumen de tus chats</li>
+                        <li>Activar o desactivar el modo ocupado</li>
+                    </ul>
+                    <b>No podrá</b>
+                    <ul>
+                        <li>Escribir mensajes a tus contactos por su cuenta</li>
+                        <li>Ver ni cambiar tu contraseña</li>
+                    </ul>
+                </div>
+                <p class="connect-dest">El acceso se enviará a <b id="connect-host"></b></p>
+                <p class="connect-warning hidden" id="connect-local">Lo pide un programa de este ordenador. Permítelo solo si acabas de iniciar tú la conexión desde Claude Code.</p>
+                <button type="button" class="btn-primary login-button" id="btn-allow">Permitir</button>
+                <button type="button" class="btn-outline login-button" id="btn-deny" style="margin-top: 0.6rem;">Cancelar</button>
+                <p class="connect-foot">Puedes retirar el acceso cuando quieras desde el panel, en Recordatorios.</p>
+            </div>
+
+            <div id="connect-error" class="login-error" role="alert"></div>
+        </div>
+    </div>
+
+    <script src="/conectar.js"></script>
+</body>
+
+</html>

@@ -334,6 +334,18 @@
                         </button>
                     </div>
                     <p class="settings-note">Los recordatorios solo se envían mientras la app está abierta en este ordenador. Si estaba cerrada a la hora del resumen, se envía al abrirla (hasta 6 horas después).</p>
+
+                    <div id="claude-section" class="claude-section hidden">
+                        <h2>Conectar con Claude</h2>
+                        <p class="setting-desc">Pregúntale a Claude por tus chats y tus tareas. Abre <a href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer">los conectores de Claude</a>, pulsa <b>Añadir</b>, <b>Añadir conector personalizado</b> y pega esta dirección. Después pulsa <b>Conectar</b>, entra con tu usuario del panel y elige <b>Permitir</b>.</p>
+                        <div class="claude-url">
+                            <code id="claude-url"></code>
+                            <button id="btn-claude-copy" class="btn-outline">Copiar</button>
+                        </div>
+                        <div id="claude-grants" class="settings-list"></div>
+                        <div class="settings-status" id="claude-status" role="status"></div>
+                        <p class="settings-note">Lo que Claude lea de tus chats se envía a Anthropic para poder responderte. No puede escribir a tus contactos, pero si le pides activar el modo ocupado, la app contestará por ti.</p>
+                    </div>
                 </div>
             </section>
 
