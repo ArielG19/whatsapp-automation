@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
-    <title>WA Automator: conectar con Claude</title>
+    <title>WA Automator: conectar un asistente</title>
     <meta name="theme-color" content="#059669">
     <link rel="icon" href="/favicon.ico?v=2" sizes="48x48">
     <link rel="icon" href="/brand/icon.svg?v=2" type="image/svg+xml">
@@ -36,19 +36,19 @@
                         <li>Ver tus tareas, marcarlas como hechas y cambiar su fecha</li>
                         <li>Pedir el resumen de tus chats</li>
                         <li>Activar o desactivar el modo ocupado</li>
-                        <li>Preparar mensajes, que solo se envían si respondes "sí" en tu WhatsApp</li>
+                        <li>Preparar mensajes y enviarlos cuando tú los confirmes</li>
                     </ul>
                     <b>No podrá</b>
                     <ul>
-                        <li>Enviar mensajes sin que tú los confirmes</li>
                         <li>Ver ni cambiar tu contraseña</li>
+                        <li>Ver los chats archivados</li>
                     </ul>
                 </div>
                 <p class="connect-dest">El acceso se enviará a <b id="connect-host"></b></p>
-                <p class="connect-warning hidden" id="connect-local">Lo pide un programa de este ordenador. Permítelo solo si acabas de iniciar tú la conexión desde Claude Code.</p>
+                <p class="connect-warning hidden" id="connect-local">Lo pide un programa de este ordenador. Permítelo solo si acabas de iniciar tú la conexión, por ejemplo desde Claude Code.</p>
                 <button type="button" class="btn-primary login-button" id="btn-allow">Permitir</button>
                 <button type="button" class="btn-outline login-button" id="btn-deny" style="margin-top: 0.6rem;">Cancelar</button>
-                <p class="connect-foot">Puedes retirar el acceso cuando quieras desde el panel, en Recordatorios.</p>
+                <p class="connect-foot">Lo que lea de tus chats se envía a la empresa del asistente. Puedes retirar el acceso o desactivar los mensajes en el panel, en Recordatorios.</p>
             </div>
 
             <div id="connect-error" class="login-error" role="alert"></div>

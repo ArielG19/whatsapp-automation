@@ -42,14 +42,14 @@ function isPublicPath(p) {
     return p === '/' || p.startsWith('/brand/') || p === '/favicon.ico' || p === '/robots.txt' || p === '/site.webmanifest';
 }
 
-// Rutas del conector de Claude: no usan la sesión del panel (llevan su propia clave), así que admiten también su web como origen
+// Rutas del conector para asistentes: no usan la sesión del panel (llevan su propia clave), así que admiten también su web como origen
 const MCP_PATH_RE = /^\/(?:(?:mcp|authorize|token|register|revoke)\/?$|\.well-known\/oauth-)/;
-const CLAUDE_ORIGINS = new Set(['https://claude.ai', 'https://claude.com']);
+const ASSISTANT_ORIGINS = new Set(['https://claude.ai', 'https://claude.com', 'https://chatgpt.com', 'https://grok.com', 'https://agent.meta.ai', 'https://www.meta.ai', 'https://meta.ai']);
 
 function isAllowedRequest(req) {
     const host = String(req.headers.host || '').toLowerCase();
     let origin = req.headers.origin;
-    if (CLAUDE_ORIGINS.has(origin) && MCP_PATH_RE.test(String(req.url).split('?')[0])) origin = undefined;
+    if (ASSISTANT_ORIGINS.has(origin) && MCP_PATH_RE.test(String(req.url).split('?')[0])) origin = undefined;
     if (ALLOWED_HOSTS.size > 0) {
         return ALLOWED_HOSTS.has(host) && (!origin || ALLOWED_ORIGINS.has(origin));
     }
@@ -111,7 +111,7 @@ if (SETUP_REQUIRED) {
     });
 }
 
-// --- Conector de Claude (MCP): alta, permiso y claves ---
+// --- Conector para Claude, ChatGPT, Grok y Muse (MCP): alta, permiso y claves ---
 const mcpAuth = config.PUBLIC_URL ? createMcpAuth({ store, auth, publicUrl: config.PUBLIC_URL }) : null;
 if (mcpAuth) {
     app.use(mcpAuth.router);
@@ -125,7 +125,7 @@ if (mcpAuth) {
         res.status(405).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Método no permitido' }, id: null });
     }, express.json({ limit: '200kb' }), (req, res) => {
         handleMcpRequest(req, res, mcpDeps).catch((e) => {
-            console.error('Error en el conector de Claude:', e);
+            console.error('Error en el conector de asistentes:', e);
             if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Error interno' }, id: null });
         });
     });
@@ -174,7 +174,7 @@ app.get(['/login', '/login.html'], (req, res) => {
 app.get('/login.js', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'login.js')));
 app.get('/style.css', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'style.css')));
 
-// Página para dar permiso a Claude. Es visible sin sesión (incluye el acceso), pero aprobar exige haber entrado.
+// Página para dar permiso a un asistente. Es visible sin sesión (incluye el acceso), pero aprobar exige haber entrado.
 if (mcpAuth) {
     app.get('/conectar', (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
@@ -184,14 +184,14 @@ if (mcpAuth) {
     app.get('/api/mcp/request/:id', (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         const request = mcpAuth.describeRequest(req.params.id);
-        if (!request) return res.status(404).json({ success: false, error: 'La solicitud ha caducado. Vuelve a Claude y pulsa Conectar otra vez.' });
+        if (!request) return res.status(404).json({ success: false, error: 'La solicitud ha caducado. Vuelve a tu asistente y pulsa Conectar otra vez.' });
         res.json({ success: true, request, authenticated: auth.isAuthenticated(req), user: auth.currentUser(req) });
     });
     app.post('/api/mcp/request/:id', (req, res) => {
         const approve = !!(req.body && req.body.approve === true);
         if (approve && !auth.isAuthenticated(req)) return res.status(401).json({ success: false, error: 'Inicia sesión primero.' });
         const redirect = mcpAuth.resolveRequest(req.params.id, { approve, user: auth.currentUser(req) || auth.ADMIN_USERNAME });
-        if (!redirect) return res.status(404).json({ success: false, error: 'La solicitud ha caducado. Vuelve a Claude y pulsa Conectar otra vez.' });
+        if (!redirect) return res.status(404).json({ success: false, error: 'La solicitud ha caducado. Vuelve a tu asistente y pulsa Conectar otra vez.' });
         res.json({ success: true, redirect });
     });
 }
@@ -815,10 +815,14 @@ function scheduleReconnect() {
 // Aquí se detecta y se cierra Chromium a la fuerza; al cerrarse, la reconexión de siempre lo vuelve a abrir.
 const STUCK_LIMIT_MS = {
     starting: 6 * 60 * 1000,
-    authenticated: 8 * 60 * 1000,   // la primera carga de una cuenta con muchos chats es lenta
+    authenticated: 90 * 1000,       // al reconectar carga en segundos; si tarda más, no va a terminar
     disconnected: 6 * 60 * 1000,
     logging_out: 6 * 60 * 1000,
 };
+const FIRST_LOAD_MS = 8 * 60 * 1000; // tras escanear el QR: la primera carga de una cuenta con muchos chats es lenta
+let justLinked = false;
+client.on('qr', () => { justLinked = true; });
+client.on('ready', () => { justLinked = false; });
 const HUNG_CHECKS = 3;              // comprobaciones seguidas sin respuesta (una por minuto)
 const OFFLINE_CHECKS = 10;          // WhatsApp Web contesta, pero lleva rato sin conexión con WhatsApp
 const GIVE_UP_MS = 25 * 60 * 1000;  // en el servidor, si nada funciona: cerrar la app para que el alojamiento la arranque limpia
@@ -838,7 +842,8 @@ async function recoveryTick() {
             lastHealthyAt = Date.now();
             return;
         }
-        const stuck = STUCK_LIMIT_MS[status] && Date.now() - stateSince > STUCK_LIMIT_MS[status];
+        const limit = status === 'authenticated' && justLinked ? FIRST_LOAD_MS : STUCK_LIMIT_MS[status];
+        const stuck = limit && Date.now() - stateSince > limit;
         if (!stuck && badChecks.bloqueado < HUNG_CHECKS && badChecks.desconectado < OFFLINE_CHECKS) return;
 
         if (config.HOSTED && Date.now() - lastHealthyAt > GIVE_UP_MS) {
@@ -2853,7 +2858,7 @@ client.on('message_create', (msg) => {
     handleAudioMessage(msg).catch(e => console.error('Notas de voz:', e.message || e));
 });
 
-// ---------- Conector de Claude (MCP) ----------
+// ---------- Conector para asistentes (MCP) ----------
 // Lo que las herramientas de lib/mcp.js pueden hacer con WhatsApp y las tareas
 
 const MCP_AUDIO_WAIT_MS = 20000;
@@ -2910,7 +2915,9 @@ async function mcpReadChat({ query, count, days }) {
     return { name: getChatName(chat), isGroup: !!chat.isGroup, lines: lines.slice(-count) };
 }
 
-// Mensajes propuestos por Claude: solo salen si respondes "sí" en tu propio chat
+// Mensajes propuestos por un asistente. Cómo se confirman: en la conversación, en tu WhatsApp, o desactivado
+const SEND_MODES = ['chat', 'whatsapp', 'off'];
+const sendMode = () => (SEND_MODES.includes(store.data.settings.sendMode) ? store.data.settings.sendMode : 'chat');
 const outbox = createOutbox({
     store,
     notify: (text) => sendToSelf(`${BOT_MARKER} ${text}`),
@@ -2918,12 +2925,12 @@ const outbox = createOutbox({
         if (!isClientReady()) throw new Error('WhatsApp no está conectado');
         await client.sendMessage(chatId, text);
     },
-    isEnabled: () => store.data.settings.claudeSend !== false,
+    getMode: sendMode,
 });
 
-async function mcpProposeMessage({ query, text }) {
-    if (store.data.settings.claudeSend === false) {
-        return { error: 'El usuario tiene desactivado que Claude prepare mensajes (panel de WA Automator, en Recordatorios). Ofrécele el texto para que lo copie.' };
+async function mcpProposeMessage({ query, text, app: assistant, grantId }) {
+    if (sendMode() === 'off') {
+        return { error: 'El usuario tiene desactivado el envío de mensajes (panel de WA Automator, en Recordatorios). Ofrécele el texto para que lo copie.' };
     }
     const { chat, candidates } = await mcpFindChat(query);
     if (candidates) return { candidates };
@@ -2938,7 +2945,7 @@ async function mcpProposeMessage({ query, text }) {
     } else if (Array.isArray(chat.participants) && chat.participants.length) {
         detail = `grupo de ${chat.participants.length} personas`;
     }
-    return outbox.propose({ chatId, name: oneLine(getChatName(chat), 80), detail, text });
+    return outbox.propose({ chatId, name: oneLine(getChatName(chat), 80), detail, text, app: assistant, grantId });
 }
 
 // Tu respuesta ("sí" / "no") en tu propio chat
@@ -2954,12 +2961,14 @@ async function handleOutboxReply(msg) {
     await outbox.handleReply(msg.body, msg.timestamp * 1000);
 }
 client.on('message_create', (msg) => {
-    handleOutboxReply(msg).catch(e => console.error('Mensajes de Claude:', e.message || e));
+    handleOutboxReply(msg).catch(e => console.error('Mensajes de asistentes:', e.message || e));
 });
 
 const mcpDeps = {
     proposeMessage: mcpProposeMessage,
+    confirmMessage: outbox.confirmInChat,
     messageStatus: outbox.status,
+    sendMode,
     maxMessageLength: outbox.MAX_TEXT,
     nowDescription, todayIso, isoDate, daysUntil, relativeDay, isValidIsoDate, formatDayTime,
     normalize: normalizeForMatch,
@@ -3135,7 +3144,7 @@ function writeWatcherFiles() {
     try {
         fs.copyFileSync(path.join(__dirname, 'lib', 'vigilar.php'), path.join(config.STORE_DIR, 'vigilar.php'));
         fs.writeFileSync(path.join(config.STORE_DIR, 'vigilancia.json'), JSON.stringify({
-            activo: settings.disconnectAlert !== false,
+            activo: settings.disconnectAlert === true,
             para: settings.alertEmail || config.CONTACT_EMAIL,
             de: config.CONTACT_EMAIL,
             url: `${config.PUBLIC_URL}/salud`,
@@ -3164,8 +3173,12 @@ app.post('/api/settings', (req, res) => {
         && (typeof body.dailyDigestTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.dailyDigestTime))) {
         return res.status(400).json({ success: false, error: 'Hora no válida (usa HH:MM)' });
     }
+    if (body.sendMode !== undefined && !SEND_MODES.includes(body.sendMode)) {
+        return res.status(400).json({ success: false, error: 'Forma de confirmar no válida' });
+    }
     if (email !== null) settings.alertEmail = email;
-    for (const key of ['dailyDigest', 'deadlineReminders', 'sendManualSummary', 'transcribeAudios', 'disconnectAlert', 'claudeSend']) {
+    if (body.sendMode !== undefined) settings.sendMode = body.sendMode;
+    for (const key of ['dailyDigest', 'deadlineReminders', 'sendManualSummary', 'transcribeAudios', 'disconnectAlert']) {
         if (typeof body[key] === 'boolean') settings[key] = body[key];
     }
     if (body.dailyDigestTime !== undefined) {
@@ -3248,7 +3261,7 @@ app.post('/api/logout', async (req, res) => {
     // El modo ocupado no sigue activo para la cuenta siguiente
     cancelBusyPending();
     store.data.busy.active = false;
-    outbox.discardAll(); // ni los mensajes de Claude sin confirmar
+    outbox.discardAll(); // ni los mensajes de los asistentes sin confirmar
     store.save();
 
     let ok = true;
@@ -3396,6 +3409,22 @@ function applyOneTimeMigrations() {
     if (!Array.isArray(store.data.migrations)) store.data.migrations = [];
     const done = new Set(store.data.migrations);
     let changed = false;
+
+    // El interruptor "Contestar mensajes con Claude" pasa a ser un ajuste con tres opciones
+    if (!done.has('send-mode')) {
+        if (store.data.settings.claudeSend === false) store.data.settings.sendMode = 'off';
+        delete store.data.settings.claudeSend;
+        store.data.migrations.push('send-mode');
+        changed = true;
+    }
+
+    // El correo de desconexión pasa a estar apagado salvo que se active en el panel
+    if (!done.has('disconnect-alert-off')) {
+        store.data.settings.disconnectAlert = false;
+        store.data.migrations.push('disconnect-alert-off');
+        changed = true;
+        console.log('Ajuste aplicado: correos de desconexión desactivados.');
+    }
 
     // "Ver novedades" en el panel ya no envía el resumen a tu WhatsApp (se puede reactivar en Recordatorios)
     if (!done.has('panel-summary-no-whatsapp')) {

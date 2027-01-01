@@ -464,7 +464,12 @@ a.logout-btn { text-decoration: none; }
     background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; padding: 0.6rem 0.8rem; font-size: 0.9rem;
 }
 .claude-grants .setting-row { border-top: 1px solid var(--border-color); }
+.assistant-help { margin: 0 0 0.9rem; font-size: 0.88rem; color: var(--text-secondary); line-height: 1.5; }
+.assistant-help summary { cursor: pointer; font-weight: 600; }
+.assistant-help ul { margin: 0.5rem 0 0; padding-left: 1.2rem; }
+.assistant-help li + li { margin-top: 0.35rem; }
 #set-alert-email { margin-top: 0.6rem; max-width: 320px; }
+.connect-card { max-width: 560px; }
 .connect-lead { color: var(--text-secondary); margin-bottom: 1.25rem; }
 .connect-box { text-align: left; font-size: 0.9rem; line-height: 1.5; color: var(--text-secondary); border: 1px solid var(--border-color); border-radius: 10px; padding: 0.9rem 1rem; }
 .connect-box ul { margin: 0.25rem 0 0.7rem; padding-left: 1.2rem; }

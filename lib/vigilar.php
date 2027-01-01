@@ -63,10 +63,17 @@ function consultar(string $url): array {
 
 function vigilar(): void {
     $config = json_decode((string) @file_get_contents(__DIR__ . '/vigilancia.json'), true);
-    if (!is_array($config) || empty($config['activo'])) { echo "Desactivado\n"; return; }
+    if (!is_array($config) || empty($config['url'])) { echo "Sin configurar\n"; return; }
     date_default_timezone_set($config['zona'] ?? 'Europe/Madrid');
 
     $archivo = __DIR__ . '/vigilancia-estado.json';
+    if (empty($config['activo'])) {
+        // Sin correos, pero la visita se hace igual: sin ella el alojamiento apagaría la app
+        $actual = consultar($config['url']);
+        @unlink($archivo);
+        echo date('H:i') . ' ' . ($actual['ok'] ? 'conectado' : 'sin conexion: ' . $actual['estado']) . " (correos desactivados)\n";
+        return;
+    }
     $memoria = json_decode((string) @file_get_contents($archivo), true) ?: [];
     $actual = consultar($config['url']);
     [$nueva, $correo] = decidir($memoria, $actual['ok'], time());

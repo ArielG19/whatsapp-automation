@@ -20,18 +20,21 @@ function fail(message) {
     errorBox.textContent = message;
 }
 
+let assistant = 'tu asistente';
+
 async function load() {
     try {
         const data = await fetch(requestUrl).then(r => r.json());
         if (!data.success) return fail(data.error || 'La solicitud no es válida.');
+        assistant = data.request.app;
         loginForm.classList.toggle('hidden', data.authenticated);
         consent.classList.toggle('hidden', !data.authenticated);
         if (!data.authenticated) {
-            lead.textContent = 'Entra con tu usuario para conectar Claude con tu WhatsApp';
+            lead.textContent = `Entra con tu usuario para conectar ${assistant} con tu WhatsApp`;
             document.getElementById('username').focus();
             return;
         }
-        lead.textContent = 'Claude quiere conectarse a tu WhatsApp';
+        lead.textContent = `${assistant} quiere conectarse a tu WhatsApp`;
         document.getElementById('connect-host').textContent = data.request.host;
         document.getElementById('connect-local').classList.toggle('hidden', !data.request.local);
     } catch (e) {
@@ -63,7 +66,7 @@ async function answer(approve) {
         const data = await post(requestUrl, { approve });
         if (!data.success) return fail(data.error || 'No se pudo completar.');
         consent.classList.add('hidden');
-        lead.textContent = approve ? 'Listo. Volviendo a Claude...' : 'Cancelado. Volviendo a Claude...';
+        lead.textContent = approve ? 'Listo. Volviendo...' : 'Cancelado. Volviendo...';
         window.location.replace(data.redirect);
     } catch (e) {
         errorBox.textContent = 'Error de conexión con el servidor.';

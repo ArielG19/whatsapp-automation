@@ -40,16 +40,22 @@ Abre `http://localhost:3000/panel` y escanea el código QR con WhatsApp (Disposi
 - No se suben al repositorio: `.env` (claves y contraseñas), `.wwebjs_auth/` (sesión de WhatsApp: quien la tenga entra en tu cuenta), `data/` (tareas y resúmenes con texto de tus chats) ni `import/`.
 - `whatsapp-web.js` no es una API oficial de WhatsApp: úsalo con moderación.
 
-## Conectar con Claude (MCP)
+## Conectar con Claude, ChatGPT, Grok o Muse (MCP)
 
-Con la app en un servidor con HTTPS, Claude puede consultar tus chats y gestionar tus tareas:
+Con la app en un servidor con HTTPS, un asistente puede consultar tus chats y gestionar tus tareas:
 
-1. En Claude, añade un conector personalizado con la dirección `https://tu-dominio/mcp`.
-2. Pulsa Conectar, entra con tu usuario del panel y elige Permitir.
+1. En el asistente, añade un conector personalizado con la dirección `https://tu-dominio/mcp` y acceso OAuth. En Muse, pídeselo en el chat.
+2. Entra con tu usuario del panel y elige Permitir.
 
-Puede ver y leer chats (sin los archivados), pedir el resumen, ver, completar y posponer tareas, y manejar el modo ocupado. También puede preparar mensajes, pero no enviarlos: la app te muestra el destinatario y el texto en tu propio chat de WhatsApp y solo lo envía si respondes "sí". Con el modo ocupado activo, la app contesta por ti.
+Puede ver y leer chats (sin los archivados), pedir el resumen, ver, completar y posponer tareas, y manejar el modo ocupado. Con el modo ocupado activo, la app contesta por ti.
 
-El acceso usa OAuth 2.1 con PKCE y solo se entrega a Claude o a Claude Code en un ordenador. Las claves de acceso se guardan solo como hash, y cada acceso se puede retirar desde el panel (Recordatorios). Lo que Claude lee de tus chats se envía a Anthropic.
+También puede enviar mensajes, en dos pasos (`preparar_mensaje` y `enviar_mensaje`). En el panel (Recordatorios) eliges cómo se confirman:
+
+- **En el chat** (por defecto): el asistente te enseña destinatario y texto y lo envía cuando dices que sí. La app comprueba que se envía lo mismo que se preparó, pero depende de que el asistente te pregunte de verdad.
+- **En WhatsApp:** te llega a tu propio chat y solo sale si respondes "sí". Lo comprueba la app.
+- **No permitir.**
+
+El acceso usa OAuth 2.1 con PKCE y solo se entrega a las direcciones oficiales de esos asistentes (`ASSISTANTS` en `lib/mcp-auth.js`) o a un programa de tu ordenador. Las claves se guardan solo como hash y cada acceso se retira desde el panel. Lo que un asistente lee de tus chats se envía a su empresa.
 
 ## Aviso si WhatsApp se desconecta
 

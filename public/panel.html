@@ -347,26 +347,39 @@
                     <p class="settings-note">Los recordatorios solo se envían mientras la app está en marcha. Si estaba parada a la hora del resumen, se envía al arrancar (hasta 6 horas después).</p>
 
                     <div id="claude-section" class="claude-section hidden">
-                        <h2>Conectar con Claude</h2>
-                        <p class="setting-desc">Pregúntale a Claude por tus chats y tus tareas. Abre <a href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer">los conectores de Claude</a>, pulsa <b>Añadir</b>, <b>Añadir conector personalizado</b> y pega esta dirección. Después pulsa <b>Conectar</b>, entra con tu usuario del panel y elige <b>Permitir</b>.</p>
+                        <h2>Conectar con Claude, ChatGPT, Grok o Muse</h2>
+                        <p class="setting-desc">Pregúntale a tu asistente por tus chats y tus tareas. Añade un conector con esta dirección, entra con tu usuario del panel y elige <b>Permitir</b>.</p>
                         <div class="claude-url">
                             <code id="claude-url"></code>
                             <button id="btn-claude-copy" class="btn-outline">Copiar</button>
                         </div>
+                        <details class="assistant-help">
+                            <summary>Cómo añadirlo en cada uno</summary>
+                            <ul>
+                                <li><b>Claude:</b> abre <a href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer">Conectores</a>, pulsa Añadir, Añadir conector personalizado y pega la dirección.</li>
+                                <li><b>ChatGPT:</b> en la web, busca en Ajustes la opción de aplicaciones o conectores y crea uno nuevo con la dirección y acceso OAuth. Según tu plan, puede pedirte activar el modo desarrollador.</li>
+                                <li><b>Grok:</b> abre <a href="https://grok.com/connectors" target="_blank" rel="noopener noreferrer">Conectores</a>, pulsa New Connector, Custom y pega la dirección.</li>
+                                <li><b>Muse:</b> no tiene menú. Pídeselo en el chat: "Crea un conector personalizado con este servidor MCP, con acceso OAuth", y pega la dirección.</li>
+                            </ul>
+                        </details>
                         <div class="settings-list">
                             <div class="setting-row">
                                 <div class="setting-text">
-                                    <div class="setting-title">Contestar mensajes con Claude</div>
-                                    <div class="setting-desc">Claude prepara el texto y te llega a tu propio chat de WhatsApp. Solo se envía si respondes <b>sí</b>.</div>
+                                    <div class="setting-title">Enviar mensajes</div>
+                                    <div class="setting-desc" id="send-mode-desc"></div>
                                 </div>
                                 <div class="setting-control">
-                                    <label class="switch"><input type="checkbox" id="set-claude-send"><span class="slider"></span></label>
+                                    <select id="set-send-mode" class="select-input" aria-label="Cómo se confirman los mensajes">
+                                        <option value="chat">Confirmo en el chat</option>
+                                        <option value="whatsapp">Confirmo en WhatsApp</option>
+                                        <option value="off">No permitir</option>
+                                    </select>
                                 </div>
                             </div>
                             <div id="claude-grants" class="claude-grants"></div>
                         </div>
                         <div class="settings-status" id="claude-status" role="status"></div>
-                        <p class="settings-note">Lo que Claude lea de tus chats se envía a Anthropic para poder responderte. Si le pides activar el modo ocupado, la app contestará por ti sin preguntarte cada vez.</p>
+                        <p class="settings-note">Lo que un asistente lea de tus chats se envía a su empresa (Anthropic, OpenAI, xAI o Meta) para poder responderte. Conecta solo los que uses. Si le pides activar el modo ocupado, la app contestará por ti sin preguntarte cada vez.</p>
                     </div>
                 </div>
             </section>

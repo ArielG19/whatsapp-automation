@@ -801,7 +801,12 @@ const settingsStatus = document.getElementById('settings-status');
 const btnDigestNow = document.getElementById('btn-digest-now');
 const setDisconnectAlert = document.getElementById('set-disconnect-alert');
 const setAlertEmail = document.getElementById('set-alert-email');
-const setClaudeSend = document.getElementById('set-claude-send');
+const setSendMode = document.getElementById('set-send-mode');
+const SEND_MODE_TEXT = {
+    chat: 'El asistente te enseña a quién y qué va a escribir, y lo envía cuando le dices que sí.',
+    whatsapp: 'El texto te llega a tu propio chat de WhatsApp y solo sale si respondes sí. Es la opción más segura.',
+    off: 'Los asistentes pueden leer y gestionar tareas, pero no enviar mensajes.',
+};
 
 function applySettings(s) {
     setDailyDigest.checked = !!s.dailyDigest;
@@ -809,9 +814,10 @@ function applySettings(s) {
     setDeadlineReminders.checked = !!s.deadlineReminders;
     setSendManual.checked = !!s.sendManualSummary;
     setTranscribe.checked = s.transcribeAudios !== false;
-    setDisconnectAlert.checked = s.disconnectAlert !== false;
+    setDisconnectAlert.checked = s.disconnectAlert === true;
     setAlertEmail.value = s.alertEmail || '';
-    setClaudeSend.checked = s.claudeSend !== false;
+    setSendMode.value = SEND_MODE_TEXT[s.sendMode] ? s.sendMode : 'chat';
+    document.getElementById('send-mode-desc').textContent = SEND_MODE_TEXT[setSendMode.value];
 }
 
 let statusTimer = null;
@@ -848,7 +854,7 @@ async function saveSettings() {
             transcribeAudios: setTranscribe.checked,
             disconnectAlert: setDisconnectAlert.checked,
             alertEmail: setAlertEmail.value,
-            claudeSend: setClaudeSend.checked,
+            sendMode: setSendMode.value,
         }).then(r => r.json());
         if (data.success) {
             applySettings(data.settings);
@@ -863,7 +869,7 @@ async function saveSettings() {
     }
 }
 
-[setDailyDigest, setDeadlineReminders, setSendManual, setTranscribe, setDigestTime, setDisconnectAlert, setAlertEmail, setClaudeSend].forEach(el => el.addEventListener('change', saveSettings));
+[setDailyDigest, setDeadlineReminders, setSendManual, setTranscribe, setDigestTime, setDisconnectAlert, setAlertEmail, setSendMode].forEach(el => el.addEventListener('change', saveSettings));
 
 btnDigestNow.addEventListener('click', async () => {
     btnDigestNow.disabled = true;
@@ -1073,7 +1079,7 @@ busyIndicator.addEventListener('click', () => {
 socket.on('busy_update', () => loadBusy());
 socket.on('update_tasks', () => loadTasks());
 
-// --- CONEXIÓN CON CLAUDE ---
+// --- CONEXIÓN CON ASISTENTES (Claude, ChatGPT, Grok, Muse) ---
 const claudeGrants = document.getElementById('claude-grants');
 const claudeStatus = document.getElementById('claude-status');
 let claudeUrl = '';
@@ -1081,7 +1087,7 @@ let claudeUrl = '';
 function renderClaudeGrants(grants) {
     const date = (ms) => new Date(ms).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     claudeGrants.innerHTML = grants.length === 0
-        ? '<div class="setting-row"><div class="setting-desc">Claude todavía no tiene acceso.</div></div>'
+        ? '<div class="setting-row"><div class="setting-desc">Ningún asistente tiene acceso todavía.</div></div>'
         : grants.map(g => `
             <div class="setting-row">
                 <div class="setting-text">
@@ -1107,7 +1113,7 @@ async function loadClaudeAccess() {
 
 claudeGrants.addEventListener('click', async (e) => {
     const button = e.target.closest('[data-revoke]');
-    if (!button || !confirm('¿Retirar el acceso? Claude dejará de poder leer tus chats y tareas.')) return;
+    if (!button || !confirm('¿Retirar el acceso? Ese asistente dejará de poder leer tus chats y tareas.')) return;
     button.disabled = true;
     try {
         await fetch(`/api/mcp/access/${encodeURIComponent(button.dataset.revoke)}`, { method: 'DELETE', headers: { 'X-WA-Panel': '1' } });
